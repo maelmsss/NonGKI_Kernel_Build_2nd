@@ -110,12 +110,12 @@ jobs:
           git tag $NEW_TAG
           git push --tags
 
-          git clone -b sync-up https://github.com/Baka-SU/BakaSU.git KernelSU-BakaSU
+          git clone -b main https://github.com/Baka-SU/BakaSU.git KernelSU-BakaSU
           KSU_BAKASU_VERSION=$(cd KernelSU-BakaSU && expr $(/usr/bin/git rev-list --count HEAD) + 30000 + 700)
 
           echo "RELEASE_NOTES<<EOF" >> $GITHUB_ENV
           echo "$RELEASE_NOTES" >> $GITHUB_ENV
-          echo "[KernelSU-BakaSU](https://github.com/Baka-SU/BakaSU/tree/sync-up) Version: $KSU_BAKASU_VERSION  " >> $GITHUB_ENV
+          echo "[KernelSU-BakaSU](https://github.com/Baka-SU/BakaSU/tree/main) Version: $KSU_BAKASU_VERSION  " >> $GITHUB_ENV
           echo "EOF" >> $GITHUB_ENV
 
       - name: Create GitHub Release
