@@ -1,0 +1,107 @@
+diff --git a/kernel/Makefile b/kernel/Makefile
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -6,7 +6,7 @@
+ obj-y     = fork.o exec_domain.o panic.o \
+ 	    cpu.o exit.o softirq.o resource.o \
+ 	    sysctl.o sysctl_binary.o capability.o ptrace.o user.o \
+-	    signal.o sys.o umh.o workqueue.o pid.o task_work.o \
++	    signal.o sys.o yukizygisk_bridge.o umh.o workqueue.o pid.o task_work.o \
+ 	    extable.o params.o \
+ 	    kthread.o sys_ni.o nsproxy.o \
+ 	    notifier.o ksysfs.o cred.o reboot.o \
+diff --git a/kernel/sys.c b/kernel/sys.c
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -595,6 +595,10 @@
+ }
+ 
+ 
++void yz414_notify_prctl(int option, unsigned long arg2, unsigned long arg3,
++			unsigned long arg4, unsigned long arg5);
++void yz414_notify_setresuid(uid_t old_uid, uid_t new_uid);
++
+ /*
+  * This function implements a generic ability to update ruid, euid,
+  * and suid.  This allows you to implement the 4.4 compatible seteuid().
+@@ -657,7 +661,10 @@
+ 	if (retval < 0)
+ 		goto error;
+ 
+-	return commit_creds(new);
++	retval = commit_creds(new);
++	if (!retval)
++		yz414_notify_setresuid((uid_t)-1, __kuid_val(current_uid()));
++	return retval;
+ 
+ error:
+ 	abort_creds(new);
+@@ -2400,6 +2407,8 @@
+ 	if (error != -ENOSYS)
+ 		return error;
+ 
++	yz414_notify_prctl(option, arg2, arg3, arg4, arg5);
++
+ 	error = 0;
+ 	switch (option) {
+ 	case PR_SET_PDEATHSIG:
+diff --git a/kernel/yukizygisk_bridge.c b/kernel/yukizygisk_bridge.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/yukizygisk_bridge.c
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Direct prctl / setresuid bridge for YukiZygisk on kernels built without
++ * CONFIG_KPROBES and CONFIG_FTRACE_SYSCALLS.
++ */
++#include <linux/export.h>
++#include <linux/rcupdate.h>
++#include <linux/types.h>
++#include <linux/uidgid.h>
++
++static void (*yz414_prctl_hook)(int option, unsigned long arg2,
++				unsigned long arg3, unsigned long arg4,
++				unsigned long arg5);
++static void (*yz414_setresuid_hook)(uid_t old_uid, uid_t new_uid);
++
++void yz414_notify_prctl(int option, unsigned long arg2, unsigned long arg3,
++			unsigned long arg4, unsigned long arg5)
++{
++	void (*fn)(int, unsigned long, unsigned long, unsigned long,
++		   unsigned long);
++
++	rcu_read_lock();
++	fn = READ_ONCE(yz414_prctl_hook);
++	if (fn)
++		fn(option, arg2, arg3, arg4, arg5);
++	rcu_read_unlock();
++}
++
++void yz414_notify_setresuid(uid_t old_uid, uid_t new_uid)
++{
++	void (*fn)(uid_t, uid_t);
++
++	rcu_read_lock();
++	fn = READ_ONCE(yz414_setresuid_hook);
++	if (fn)
++		fn(old_uid, new_uid);
++	rcu_read_unlock();
++}
++
++void yz414_set_prctl_hook(void (*fn)(int, unsigned long, unsigned long,
++				     unsigned long, unsigned long))
++{
++	WRITE_ONCE(yz414_prctl_hook, fn);
++	if (!fn)
++		synchronize_rcu();
++}
++EXPORT_SYMBOL_GPL(yz414_set_prctl_hook);
++
++void yz414_set_setresuid_hook(void (*fn)(uid_t, uid_t))
++{
++	WRITE_ONCE(yz414_setresuid_hook, fn);
++	if (!fn)
++		synchronize_rcu();
++}
++EXPORT_SYMBOL_GPL(yz414_set_setresuid_hook);

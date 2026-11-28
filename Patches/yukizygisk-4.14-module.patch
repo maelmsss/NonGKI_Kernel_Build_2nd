@@ -1,0 +1,459 @@
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -1,3 +1,4 @@
++ccflags-y += -include $(src)/compat_k414.h
+ # SPDX-License-Identifier: Apache-2.0 OR GPL-2.0
+ #
+ # YukiZygisk - Kernel build rules for the standalone LKM.
+diff --git a/kernel/compat_k414.h b/kernel/compat_k414.h
+new file mode 100644
+--- /dev/null
++++ b/kernel/compat_k414.h
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef YZ_COMPAT_K414_H
++#define YZ_COMPAT_K414_H
++
++#include <linux/types.h>
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++#define TWA_RESUME true
++#ifndef MODULE_IMPORT_NS
++#define MODULE_IMPORT_NS(ns)
++#endif
++#ifndef mmap_read_lock
++#define mmap_read_lock(mm) down_read(&(mm)->mmap_sem)
++#define mmap_read_unlock(mm) up_read(&(mm)->mmap_sem)
++#define mmap_write_lock(mm) down_write(&(mm)->mmap_sem)
++#define mmap_write_unlock(mm) up_write(&(mm)->mmap_sem)
++#endif
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++struct lsm_blob_sizes {
++	int lbs_cred;
++	int lbs_file;
++	int lbs_inode;
++	int lbs_ipc;
++	int lbs_msg_msg;
++	int lbs_superblock;
++	int lbs_task;
++	int lbs_xattr_count;
++};
++struct task_security_struct;
++#define selinux_cred(cred) \
++	((struct task_security_struct *)((cred) ? (cred)->security : NULL))
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
++void yz414_set_prctl_hook(void (*fn)(int option, unsigned long arg2,
++				     unsigned long arg3, unsigned long arg4,
++				     unsigned long arg5));
++void yz414_set_setresuid_hook(void (*fn)(uid_t old_uid, uid_t new_uid));
++#endif
++
++#endif
+diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
+--- a/kernel/core/bootstrap.c
++++ b/kernel/core/bootstrap.c
+@@ -10,7 +10,9 @@
+ 
+ #include <linux/cred.h>
+ #include <linux/errno.h>
++#if defined(CONFIG_KPROBES)
+ #include <linux/kprobes.h>
++#endif
+ #include <linux/module.h>
+ #include <linux/ptrace.h>
+ #include <linux/sched.h>
+@@ -37,8 +39,10 @@
+ 	bool launcher;
+ };
+ 
++#if defined(CONFIG_KPROBES)
+ static struct kprobe yz_bootstrap_kp;
+ static enum yz_prctl_abi yz_bootstrap_abi;
++#endif
+ static bool yz_bootstrap_registered;
+ 
+ /* The probe only queues bounded work. Image reads, hashing and authorization
+@@ -79,6 +83,7 @@
+ 	}
+ }
+ 
++#if defined(CONFIG_KPROBES)
+ static int yz_bootstrap_prctl_pre(struct kprobe *kp, struct pt_regs *regs)
+ {
+ #if defined(CONFIG_ARM64)
+@@ -148,15 +153,46 @@
+ #endif
+ }
+ 
++#endif /* CONFIG_KPROBES */
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0) && !defined(CONFIG_KPROBES)
++static void yz_bootstrap_prctl_direct(int option, unsigned long arg2,
++				      unsigned long arg3, unsigned long arg4,
++				      unsigned long arg5)
++{
++	(void)arg4;
++	(void)arg5;
++	if ((u32)option == YZ_PRCTL_VIOLA_OPTION &&
++	    (u32)arg2 == YZ_PRCTL_VIOLA_MAGIC)
++		yz_queue_control_session((void __user *)arg3, true);
++	else if ((u32)option == YZ_PRCTL_CONTROL_OPTION &&
++		 (u32)arg2 == YZ_PRCTL_CONTROL_MAGIC)
++		yz_queue_control_session((void __user *)arg3, false);
++}
++#endif
++
+ int yukizygisk_bootstrap_init(void)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0) && !defined(CONFIG_KPROBES)
++	yz414_set_prctl_hook(yz_bootstrap_prctl_direct);
++	yz_bootstrap_registered = true;
++	pr_info("yukizygisk: prctl control hook armed on direct bridge\n");
++	return 0;
++#else
+ 	return yz_bootstrap_register_prctl_hook();
++#endif
+ }
+ 
+ void yukizygisk_bootstrap_exit(void)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0) && !defined(CONFIG_KPROBES)
++	if (yz_bootstrap_registered)
++		yz414_set_prctl_hook(NULL);
++	yz_bootstrap_registered = false;
++#else
+ 	if (yz_bootstrap_registered) {
+ 		unregister_kprobe(&yz_bootstrap_kp);
+ 		yz_bootstrap_registered = false;
+ 	}
++#endif
+ }
+diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
+--- a/kernel/feature/lifecycle.c
++++ b/kernel/feature/lifecycle.c
+@@ -32,6 +32,8 @@
+ #include "internal.h"
+ #include "klog.h" // IWYU pragma: keep
+ 
++void yz_lifecycle_on_setresuid(uid_t old_uid, uid_t new_uid);
++
+ enum yz_lifecycle_state {
+ 	YZ_LIFECYCLE_FORKED, /* born from zygote; identity not yet known */
+ 	YZ_LIFECYCLE_SPECIALIZED, /* dropped to its app uid */
+@@ -313,10 +315,18 @@
+ 	yz_lifecycle_on_setresuid((uid_t)-1, current_uid().val);
+ }
+ 
++static bool yz_lifecycle_setresuid_bridge;
++
+ static int yz_lifecycle_tracepoint_init(void)
+ {
+ 	int ret;
+ 
++#if !defined(CONFIG_FTRACE_SYSCALLS)
++	yz414_set_setresuid_hook(yz_lifecycle_on_setresuid);
++	yz_lifecycle_setresuid_bridge = true;
++	pr_info("yukizygisk: lifecycle: setresuid direct bridge armed\n");
++	return 0;
++#endif
+ 	ret = yz_lifecycle_register_tracepoint(
+ 	    &yz_lifecycle_trace_sys_exit_tp, "sys_exit",
+ 	    (void *)yz_lifecycle_on_sys_exit);
+@@ -329,6 +339,11 @@
+ 
+ static void yz_lifecycle_tracepoint_exit(void)
+ {
++	if (yz_lifecycle_setresuid_bridge) {
++		yz414_set_setresuid_hook(NULL);
++		yz_lifecycle_setresuid_bridge = false;
++		return;
++	}
+ 	if (!yz_lifecycle_trace_sys_exit_registered)
+ 		return;
+ 	yz_lifecycle_unregister_tracepoint(&yz_lifecycle_trace_sys_exit_tp,
+diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
+--- a/kernel/host/lsm.c
++++ b/kernel/host/lsm.c
+@@ -126,7 +126,7 @@
+ 	void **selected_slot = NULL;
+ 	void *selected_origin = NULL;
+ 	size_t i;
+-#else
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+ 	unsigned long heads_addr;
+ 	struct hlist_head *head;
+ 	struct security_hook_list *selected_entry = NULL;
+@@ -419,6 +419,122 @@
+ 	pr_info("yukizygisk: lsm_hook patched %s slot %px from %px to %px\n",
+ 		hook->head_name ?: "unknown", selected_slot, selected_origin,
+ 		hook->replacement);
++#else
++	/* 4.14: security_hook_heads is an array of list_head, not hlist. */
++	{
++	unsigned long heads_addr;
++	struct security_hook_list *selected_entry = NULL;
++	void **selected_slot = NULL;
++	void *selected_origin = NULL;
++
++	heads_addr = yz_lookup_name("security_hook_heads");
++	if (!heads_addr) {
++		pr_err("yukizygisk: lsm_hook failed to resolve security_hook_heads\n");
++		ret = -ENOENT;
++		goto out_unlock;
++	}
++
++	{
++		unsigned long heads_size = sizeof(struct security_hook_heads);
++		struct list_head *head;
++		struct list_head *head_end;
++
++		if (!yz_lookup_size_offset(heads_addr, &heads_size, NULL))
++			pr_warn("yukizygisk: lsm_hook failed to get security_hook_heads size\n");
++
++		head = (struct list_head *)heads_addr;
++		head_end = (struct list_head *)(heads_addr + heads_size);
++
++		for (; head < head_end; head++) {
++			list_for_each_entry(entry, head, list) {
++				void **slot = (void **)((char *)entry +
++							hook->hook_offset);
++				void *current_origin = READ_ONCE(*slot);
++				int j;
++
++				for (j = 0; j < yz_lsm_hook_count; j++) {
++					if (yz_lsm_hook_entries[j]
++						    .hook->replacement ==
++					    current_origin) {
++						current_origin =
++							yz_lsm_hook_entries[j]
++								.hook->original;
++						break;
++					}
++				}
++
++				if (current_origin == hook->replacement) {
++					ret = -EALREADY;
++					goto out_unlock;
++				}
++				if (current_origin == target) {
++					selected_entry = entry;
++					selected_slot = slot;
++					selected_origin = current_origin;
++					break;
++				}
++			}
++			if (selected_entry) {
++				if (hook->offset) {
++					head += hook->offset;
++					if (head < (struct list_head *)heads_addr ||
++					    head >= head_end) {
++						ret = -EINVAL;
++						goto out_unlock;
++					}
++
++					list_for_each_entry(entry, head, list) {
++						void **slot = (void **)((char *)entry +
++									hook->hook_offset);
++						void *current_origin = READ_ONCE(*slot);
++
++						if (current_origin == hook->replacement) {
++							ret = -EALREADY;
++							goto out_unlock;
++						}
++					}
++					if (list_empty(head)) {
++						ret = -ENOENT;
++						goto out_unlock;
++					}
++					selected_entry = list_first_entry(
++						head, struct security_hook_list,
++						list);
++					selected_slot = (void **)(
++						(char *)selected_entry + hook->hook_offset);
++					selected_origin = READ_ONCE(*selected_slot);
++				}
++				break;
++			}
++		}
++	}
++
++	if (!selected_entry) {
++		pr_err("yukizygisk: lsm_hook target %s not found in head %s\n",
++		       target_name, hook->head_name ?: "unknown");
++		ret = -ENOENT;
++		goto out_unlock;
++	}
++
++	ret = yz_lsm_hook_track(hook);
++	if (ret)
++		goto out_unlock;
++
++	WRITE_ONCE(hook->original, selected_origin);
++	smp_wmb();
++	ret = yz_lsm_hook_patch_slot(selected_slot, hook->replacement);
++	if (ret) {
++		pr_err("yukizygisk: lsm_hook failed to patch %s\n",
++		       hook->head_name ?: "unknown");
++		ret = -EFAULT;
++		goto out_untrack;
++	}
++
++	hook->entry = selected_entry;
++	pr_info("yukizygisk: lsm_hook patched %s slot %px from %px to %px\n",
++		hook->head_name ?: "unknown", selected_slot, selected_origin,
++		hook->replacement);
++	}
+ #endif
+ 	goto out_unlock;
+ 
+diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
+--- a/kernel/host/patch_text.c
++++ b/kernel/host/patch_text.c
+@@ -21,6 +21,10 @@
+ #include <asm/fixmap.h>
+ 
+ #include "host/patch_text.h"
++
++#ifndef __pte_to_phys
++#define __pte_to_phys(pte) (((phys_addr_t)pte_pfn(pte)) << PAGE_SHIFT)
++#endif
+ #include "host/runtime.h"
+ 
+ static struct mm_struct *yz_init_mm;
+@@ -45,6 +49,9 @@
+ 		yz_copy_to_kernel_nofault =
+ 			(void *)yz_lookup_callable_quiet(
+ 				"copy_to_kernel_nofault");
++	if (!yz_copy_to_kernel_nofault)
++		yz_copy_to_kernel_nofault =
++			(void *)yz_lookup_callable_quiet("probe_kernel_write");
+ #ifdef KSU_HAS_NEW_DCACHE_FLUSH
+ 	if (!yz_dcache_clean_inval_poc)
+ 		yz_dcache_clean_inval_poc =
+diff --git a/kernel/host/policy.c b/kernel/host/policy.c
+--- a/kernel/host/policy.c
++++ b/kernel/host/policy.c
+@@ -1255,6 +1255,14 @@
+ 	yz_selinux_status_update_policyload =
+ 		(void *)yz_lookup_callable_quiet(
+ 			"selinux_status_update_policyload");
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++	if (!yz_selinux_blob_sizes) {
++		static struct lsm_blob_sizes yz_k414_zero_blobs;
++
++		yz_selinux_blob_sizes = &yz_k414_zero_blobs;
++		pr_info("yukizygisk: SELinux cred blob is direct, offset 0\n");
++	}
++#endif
+ 	if (!yz_policy_base_ready()) {
+ 		pr_warn("yukizygisk: KernelSU-style SELinux policy backend unavailable\n");
+ 		return 0;
+diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
+--- a/kernel/host/runtime.c
++++ b/kernel/host/runtime.c
+@@ -58,9 +58,15 @@
+ #if !YZ_USE_LEGACY_CLOSE_FD
+ static typeof(&close_fd) yz_close_fd_fn;
+ #endif
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++static int (*yz_task_work_add_fn)(struct task_struct *task,
++				  struct callback_head *twork,
++				  bool notify);
++#else
+ static int (*yz_task_work_add_fn)(struct task_struct *task,
+ 				  struct callback_head *twork,
+ 				  enum task_work_notify_mode mode);
++#endif
+ static typeof(&copy_from_kernel_nofault) yz_copy_from_kernel_nofault_fn;
+ static typeof(&get_task_exe_file) yz_get_task_exe_file_fn;
+ static typeof(&kallsyms_lookup_size_offset)
+@@ -124,6 +130,7 @@
+ 	return 1;
+ }
+ 
++#if defined(CONFIG_KPROBES)
+ static unsigned long yz_lookup_via_kprobe(const char *name)
+ {
+ 	struct kprobe kp = { .symbol_name = name };
+@@ -135,6 +142,7 @@
+ 	unregister_kprobe(&kp);
+ 	return yz_valid_kernel_addr(addr) ? addr : 0;
+ }
++#endif
+ 
+ static YZ_INDIRECT_CALL unsigned long
+ yz_find_kernel_symbol_exact(const char *name)
+@@ -291,8 +299,15 @@
+ 
+ static int yz_init_symbol_resolver(void)
+ {
+-	unsigned long addr = yz_lookup_via_kprobe("kallsyms_lookup_name");
++	unsigned long addr = 0;
+ 
++#if defined(CONFIG_KPROBES)
++	addr = yz_lookup_via_kprobe("kallsyms_lookup_name");
++#endif
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
++	if (!addr)
++		addr = (unsigned long)kallsyms_lookup_name;
++#endif
+ 	if (!addr) {
+ 		pr_err("yukizygisk: failed to bootstrap kallsyms_lookup_name\n");
+ 		return -ENOENT;
+@@ -314,6 +329,9 @@
+ 		yz_copy_from_kernel_nofault_fn =
+ 			(void *)yz_lookup_callable_quiet(
+ 				"copy_from_kernel_nofault");
++	if (!yz_copy_from_kernel_nofault_fn)
++		yz_copy_from_kernel_nofault_fn =
++			(void *)yz_lookup_callable_quiet("probe_kernel_read");
+ 
+ 	return yz_copy_from_kernel_nofault_fn &&
+ 	       yz_copy_from_kernel_nofault_fn(dst, (const void *)src, size) == 0;
+@@ -439,13 +457,23 @@
+ #endif
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++YZ_INDIRECT_CALL int yz_task_work_add(struct task_struct *task,
++				      struct callback_head *twork,
++				      bool notify)
++#else
+ YZ_INDIRECT_CALL int yz_task_work_add(struct task_struct *task,
+ 				      struct callback_head *twork,
+ 				      enum task_work_notify_mode mode)
++#endif
+ {
+ 	if (!yz_task_work_add_fn)
+ 		return -ENOENT;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++	return yz_task_work_add_fn(task, twork, notify);
++#else
+ 	return yz_task_work_add_fn(task, twork, mode);
++#endif
+ }
+ 
+ static int yz_resolve_runtime_symbols(void)
+diff --git a/kernel/host/runtime.h b/kernel/host/runtime.h
+--- a/kernel/host/runtime.h
++++ b/kernel/host/runtime.h
+@@ -73,8 +73,13 @@
+ bool yz_lookup_size_offset(unsigned long addr, unsigned long *symbolsize,
+ 			   unsigned long *offset);
+ bool yz_kernel_read_nofault(void *dst, unsigned long src, size_t size);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++int yz_task_work_add(struct task_struct *task, struct callback_head *twork,
++		     bool notify);
++#else
+ int yz_task_work_add(struct task_struct *task, struct callback_head *twork,
+ 		     enum task_work_notify_mode mode);
++#endif
+ 
+ struct callback_head *
+ yz_task_work_cancel_match(struct task_struct *task,
