@@ -10,13 +10,29 @@ diff --git a/kernel/compat_k414.h b/kernel/compat_k414.h
 new file mode 100644
 --- /dev/null
 +++ b/kernel/compat_k414.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,60 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef YZ_COMPAT_K414_H
 +#define YZ_COMPAT_K414_H
 +
 +#include <linux/types.h>
 +#include <linux/version.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 5, 0)
++#include <linux/file.h>
++#include <linux/sched/mm.h>
++/* 5.5 renamed task_struct.real_start_time. Renaming Yuki's own
++ * same-named fields does not change their size or order.
++ */
++#define start_boottime real_start_time
++#endif
++
++#ifndef VIOLA_KMI_ID
++#define VIOLA_KMI_ID 414
++#endif
++#ifndef VIOLA_BUILD_KMI
++#define VIOLA_BUILD_KMI VIOLA_KMI_ID
++#endif
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 +#define TWA_RESUME true
