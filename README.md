@@ -12,6 +12,7 @@ Kernel source, branch `main`, defconfig `exynos9820_defconfig`. SUSFS is `Patche
 
 ### Copyright
 - [BakaSU](https://github.com/Baka-SU/BakaSU)
+- [YukiZygisk](https://github.com/Rouyashiki/YukiZygisk)
 - [SUSFS](https://gitlab.com/simonpunk/susfs4ksu)
 - [Baseband Guard](https://github.com/vc-teahouse/Baseband-guard)
 - [NoMount](https://github.com/maxsteeel/nomount)
