@@ -1,5 +1,5 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index 30a78b2..99bd36f 100644
+index 30a78b2..eb23ebc 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -1,3 +1,4 @@
@@ -37,7 +37,7 @@ index 30a78b2..99bd36f 100644
  
  # Module sysfs metadata is private to the target kernel. Probe its allocation
  # layout so backports use the matching cleanup, independently of the version.
-@@ -70,10 +72,10 @@ ifeq ($(wildcard $(yz-module-sysfs-src)),)
+@@ -70,10 +72,15 @@ ifeq ($(wildcard $(yz-module-sysfs-src)),)
  yz-module-sysfs-src := $(srctree)/kernel/module.c
  endif
  ifneq ($(shell sed -n '/^struct module_notes_attrs {/,/^};/p' $(yz-module-sysfs-src) | grep -c 'struct attribute_group grp'),0)
@@ -47,6 +47,11 @@ index 30a78b2..99bd36f 100644
  ifneq ($(shell grep -c 'kfree(sect_attrs->grp.bin_attrs)' $(yz-module-sysfs-src)),0)
 -CFLAGS_core/module_sysfs.o += -DYZ_MODULE_SECT_SEPARATE_BIN_ATTRS
 +CFLAGS_module_sysfs.o += -DYZ_MODULE_SECT_SEPARATE_BIN_ATTRS
++endif
++ifeq ($(shell grep -c 'kfree(sect_attrs->grp.bin_attrs)' $(yz-module-sysfs-src)),0)
++ifneq ($(shell grep -c 'sect_attrs->nsections' $(yz-module-sysfs-src)),0)
++CFLAGS_module_sysfs.o += -DYZ_MODULE_SECT_NSECTIONS
++endif
  endif
  
  ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h; echo $$?),0)
@@ -266,6 +271,67 @@ index 31d4140..28057c4 100644
  	}
 +#endif
  }
+diff --git a/kernel/core/module_sysfs.c b/kernel/core/module_sysfs.c
+index 0f4cd63..1a37c9a 100644
+--- a/kernel/core/module_sysfs.c
++++ b/kernel/core/module_sysfs.c
+@@ -41,6 +41,18 @@ static void yz_module_param_attrs_remove(struct module *mod)
+ }
+ 
+ #ifdef CONFIG_KALLSYMS
++struct yz_module_sect_attr {
++	struct module_attribute mattr;
++	char *name;
++	unsigned long address;
++};
++
++struct yz_module_sect_attrs {
++	struct attribute_group grp;
++	unsigned int nsections;
++	struct yz_module_sect_attr attrs[0];
++};
++
+ static void yz_module_notes_attrs_remove(struct module *mod)
+ {
+ #ifdef YZ_MODULE_NOTES_USE_GROUP
+@@ -69,18 +81,29 @@ static void yz_module_notes_attrs_remove(struct module *mod)
+ 
+ static void yz_module_sect_attrs_remove(struct module *mod)
+ {
+-	struct attribute_group *grp = (void *)mod->sect_attrs;
++	struct yz_module_sect_attrs *attrs = (void *)mod->sect_attrs;
+ 	unsigned int i;
+ 
+-	if (!grp)
++	if (!attrs)
+ 		return;
+-	sysfs_remove_group(&mod->mkobj.kobj, grp);
+-	for (i = 0; grp->bin_attrs[i]; i++)
+-		kfree(grp->bin_attrs[i]->attr.name);
+-#ifdef YZ_MODULE_SECT_SEPARATE_BIN_ATTRS
+-	kfree(grp->bin_attrs);
++	sysfs_remove_group(&mod->mkobj.kobj, &attrs->grp);
++#if defined(YZ_MODULE_SECT_NSECTIONS)
++	/* 4.14: names live in attrs[i].name. grp.bin_attrs is NULL. */
++	for (i = 0; i < attrs->nsections; i++)
++		kfree(attrs->attrs[i].name);
++#elif defined(YZ_MODULE_SECT_SEPARATE_BIN_ATTRS)
++	if (attrs->grp.bin_attrs) {
++		for (i = 0; attrs->grp.bin_attrs[i]; i++)
++			kfree(attrs->grp.bin_attrs[i]->attr.name);
++		kfree(attrs->grp.bin_attrs);
++	}
++#else
++	if (attrs->grp.bin_attrs) {
++		for (i = 0; attrs->grp.bin_attrs[i]; i++)
++			kfree(attrs->grp.bin_attrs[i]->attr.name);
++	}
+ #endif
+-	kfree(mod->sect_attrs);
++	kfree(attrs);
+ 	mod->sect_attrs = NULL;
+ }
+ #endif
 diff --git a/kernel/core/viola_monocypher.c b/kernel/core/viola_monocypher.c
 index f9c1a00..039ccf8 100644
 --- a/kernel/core/viola_monocypher.c
