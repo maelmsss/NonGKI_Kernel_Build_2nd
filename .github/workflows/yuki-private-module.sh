@@ -25,7 +25,8 @@ export ANDROID_NDK="$NDK_ROOT"
 
 export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
 rm -rf "$YZ"
-git clone --depth 1 https://github.com/Rouyashiki/YukiZygisk.git "$YZ"
+git clone --depth 1 --recurse-submodules --shallow-submodules \
+	https://github.com/Rouyashiki/YukiZygisk.git "$YZ"
 patch -p1 --forward -d "$YZ" < /tmp/Patches/yukizygisk-4.14-module.patch
 
 export GNUPGHOME="${RUNNER_TEMP:-/tmp}/yz-gnupg"
