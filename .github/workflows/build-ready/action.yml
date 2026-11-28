@@ -115,14 +115,14 @@ runs:
           cd $GITHUB_WORKSPACE/device_kernel
 
           if [[ "${{ env.KERNELSU_AUTO_FORK }}" != "bakasu" ]]; then
-            echo "[-] This tree builds exynos982x with BakaSU sync-up only."
+            echo "[-] This tree builds exynos982x with BakaSU main only."
             false
           fi
 
           KERNELSU_AUTHOR="Baka-SU"
           KERNELSU_NAME="BakaSU"
           KERNELSU_ORIGIN_BRANCH="main"
-          KERNELSU_BRANCH="sync-up"
+          KERNELSU_BRANCH="main"
           KERNELSU_FOLDER="KernelSU"
           echo "KERNELSU_NAME=$KERNELSU_FOLDER" >> $GITHUB_ENV
 
