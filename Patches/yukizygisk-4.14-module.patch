@@ -1,5 +1,5 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index 30a78b2..eef9c26 100644
+index 30a78b2..99bd36f 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -1,3 +1,4 @@
@@ -7,7 +7,15 @@ index 30a78b2..eef9c26 100644
  # SPDX-License-Identifier: Apache-2.0 OR GPL-2.0
  #
  # YukiZygisk - Kernel build rules for the standalone LKM.
-@@ -47,9 +48,9 @@ yukizygisk-objs := \
+@@ -22,6 +23,7 @@ yukizygisk-objs := \
+ 	host/root_impl.o \
+ 	host/mount.o \
+ 	host/policy.o \
++	host/policy_414.o \
+ 	host/policy_ksu.o \
+ 	host/inode.o \
+ 	host/policy_temp.o \
+@@ -47,9 +49,9 @@ yukizygisk-objs := \
  ccflags-y += -I$(src)
  VIOLA_BUILD_DIR ?= $(src)/../build/viola
  ccflags-y += -I$(src)/../shared/viola -I$(VIOLA_BUILD_DIR)
@@ -20,7 +28,7 @@ index 30a78b2..eef9c26 100644
  ifneq ($(strip $(VIOLA_KMI_ID)),)
  ccflags-y += -DVIOLA_KMI_ID=$(VIOLA_KMI_ID) -DVIOLA_BUILD_KMI=$(VIOLA_KMI_ID)
  endif
-@@ -61,7 +62,7 @@ ccflags-y += -Wno-declaration-after-statement
+@@ -61,7 +63,7 @@ ccflags-y += -Wno-declaration-after-statement
  ccflags-y += -Wno-missing-braces
  ccflags-y += -Wno-unused-function
  ccflags-y += -Wno-unused-variable
@@ -29,7 +37,7 @@ index 30a78b2..eef9c26 100644
  
  # Module sysfs metadata is private to the target kernel. Probe its allocation
  # layout so backports use the matching cleanup, independently of the version.
-@@ -70,10 +71,10 @@ ifeq ($(wildcard $(yz-module-sysfs-src)),)
+@@ -70,10 +72,10 @@ ifeq ($(wildcard $(yz-module-sysfs-src)),)
  yz-module-sysfs-src := $(srctree)/kernel/module.c
  endif
  ifneq ($(shell sed -n '/^struct module_notes_attrs {/,/^};/p' $(yz-module-sysfs-src) | grep -c 'struct attribute_group grp'),0)
@@ -575,10 +583,10 @@ index 4e5c646..7803106 100644
  	    !yz_flush_dcache_area || !yz_flush_icache_range)
  #endif
 diff --git a/kernel/host/policy.c b/kernel/host/policy.c
-index 1a7bec7..7f89510 100644
+index 1a7bec7..f48c608 100644
 --- a/kernel/host/policy.c
 +++ b/kernel/host/policy.c
-@@ -9,6 +9,152 @@
+@@ -9,6 +9,19 @@
   * Author: KernelSU contributors and Rouyashiki Developers
   */
  
@@ -593,145 +601,12 @@ index 1a7bec7..7f89510 100644
 +#include "feature/fixed_policy.h"
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+/*
-+ * 4.14 policydb is flex_array + a selinux_state without policy/policy_mutex.
-+ * The 5.10 editor would not compile, and a wrong port can corrupt policy.
-+ * file/execmem allow entry points stay in policy_temp.c. The base they call
-+ * is unavailable here, so those calls fail closed instead of editing policy.
-+ */
-+int yz_host_policy_init(void)
-+{
-+	pr_info("yukizygisk: live SELinux editor disabled on this kernel\n");
-+	return 0;
-+}
-+void yz_host_policy_exit(void) {}
-+void yz_host_policy_select_temporary(void) {}
-+bool yz_host_policy_cred_has_type(const struct cred *cred, const char *type_name)
-+{
-+	(void)cred;
-+	(void)type_name;
-+	return false;
-+}
-+int yz_host_policy_prepare_runtime_current(void)
-+{
-+	return 0;
-+}
-+int yz_fixed_policy_live_error(const struct cred *cred,
-+			       struct yz_fixed_policy_status *detail)
-+{
-+	(void)cred;
-+	(void)detail;
-+	return 0;
-+}
-+int yz_fixed_policy_validate(const struct yz_fixed_policy_config *config)
-+{
-+	(void)config;
-+	return 0;
-+}
-+int yz_fixed_policy_verify(const struct yz_fixed_policy_config *config,
-+			   const struct cred *cred,
-+			   struct yz_fixed_policy_status *detail)
-+{
-+	(void)config;
-+	(void)cred;
-+	(void)detail;
-+	return 0;
-+}
-+int yz_fixed_policy_check(struct file *file, const struct cred *cred,
-+			  bool receive_only)
-+{
-+	(void)file;
-+	(void)cred;
-+	(void)receive_only;
-+	return 0;
-+}
-+int yz_fixed_policy_check_execmem(const struct cred *cred)
-+{
-+	(void)cred;
-+	return 0;
-+}
-+int yz_fixed_policy_label(struct file *file, const struct cred *receiver)
-+{
-+	(void)file;
-+	(void)receiver;
-+	return 0;
-+}
-+
-+int yz_policy_base_lock(void)
-+{
-+	return -EOPNOTSUPP;
-+}
-+void yz_policy_base_unlock(void) {}
-+int yz_policy_base_get_file_load_keys(
-+	struct file *file, const struct cred *cred, bool include_dir,
-+	enum yz_policy_tmpfs_access tmpfs_access,
-+	struct yz_policy_file_load_keys *keys, char *src_name,
-+	size_t src_name_size, char *tgt_name, size_t tgt_name_size)
-+{
-+	(void)file;
-+	(void)cred;
-+	(void)include_dir;
-+	(void)tmpfs_access;
-+	(void)keys;
-+	(void)src_name;
-+	(void)src_name_size;
-+	(void)tgt_name;
-+	(void)tgt_name_size;
-+	return -EOPNOTSUPP;
-+}
-+int yz_policy_base_get_execmem_key(const struct cred *cred,
-+				   struct yz_policy_key *key, u32 *required_av,
-+				   char *src_name, size_t src_name_size)
-+{
-+	(void)cred;
-+	(void)key;
-+	(void)required_av;
-+	(void)src_name;
-+	(void)src_name_size;
-+	return -EOPNOTSUPP;
-+}
-+u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *key)
-+{
-+	(void)key;
-+	return 0;
-+}
-+int yz_policy_base_commit_allow_locked(
-+	const struct yz_policy_key *file_key, u32 file_av,
-+	const struct yz_policy_key *dir_key, u32 dir_av,
-+	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
-+	const struct yz_policy_key *process_key, u32 process_av)
-+{
-+	(void)file_key;
-+	(void)file_av;
-+	(void)dir_key;
-+	(void)dir_av;
-+	(void)tmpfs_key;
-+	(void)tmpfs_av;
-+	(void)process_key;
-+	(void)process_av;
-+	return -EOPNOTSUPP;
-+}
-+int yz_policy_base_commit_restore_locked(
-+	const struct yz_policy_key *file_key, u32 file_av,
-+	const struct yz_policy_key *dir_key, u32 dir_av,
-+	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
-+	const struct yz_policy_key *process_key, u32 process_av)
-+{
-+	(void)file_key;
-+	(void)file_av;
-+	(void)dir_key;
-+	(void)dir_av;
-+	(void)tmpfs_key;
-+	(void)tmpfs_av;
-+	(void)process_key;
-+	(void)process_av;
-+	return -EOPNOTSUPP;
-+}
++/* 4.14 policydb editor: kernel/host/policy_414.c */
 +#else
  #include <linux/err.h>
  #include <linux/file.h>
  #include <linux/fs.h>
-@@ -1255,6 +1401,14 @@ int yz_host_policy_init(void)
+@@ -1255,6 +1268,14 @@ int yz_host_policy_init(void)
  	yz_selinux_status_update_policyload =
  		(void *)yz_lookup_callable_quiet(
  			"selinux_status_update_policyload");
@@ -746,11 +621,836 @@ index 1a7bec7..7f89510 100644
  	if (!yz_policy_base_ready()) {
  		pr_warn("yukizygisk: KernelSU-style SELinux policy backend unavailable\n");
  		return 0;
-@@ -1605,3 +1759,4 @@ unlock:
+@@ -1605,3 +1626,4 @@ unlock:
  }
  
  #include "feature/policy/access.h"
 +#endif /* >= 5.10 policy editor */
+diff --git a/kernel/host/policy_414.c b/kernel/host/policy_414.c
+new file mode 100644
+index 0000000..de10f75
+--- /dev/null
++++ b/kernel/host/policy_414.c
+@@ -0,0 +1,819 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * In-place SELinux editor for this 4.14 tree.
++ *
++ * selinux_state.ss holds the policydb and a policy_rwlock. There is no
++ * selinux_policy object and no policy_mutex. Readers take the rwlock, so a
++ * new policydb is built off-lock from policydb_write/read and published by
++ * the same swap security_load_policy() uses. The SID table is left in place:
++ * only access-vector bits change, so existing contexts stay valid.
++ */
++#include <linux/cred.h>
++#include <linux/err.h>
++#include <linux/slab.h>
++#include <linux/kernel.h>
++#include <linux/printk.h>
++#include <linux/sched.h>
++#include <linux/spinlock.h>
++#include <linux/string.h>
++#include <linux/version.h>
++#include <linux/vmalloc.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++
++#include "avc_ss.h"
++#include "objsec.h"
++#include "ss/avtab.h"
++#include "ss/policydb.h"
++#include "ss/services.h"
++
++#include "feature/fixed_policy.h"
++#include "host/inode.h"
++#include "host/policy.h"
++#include "host/policy_base.h"
++#include "host/policy_ksu.h"
++#include "host/runtime.h"
++
++static struct selinux_state *yz414_state;
++static typeof(&policydb_write) yz414_policydb_write;
++static typeof(&policydb_read) yz414_policydb_read;
++static typeof(&policydb_destroy) yz414_policydb_destroy;
++static typeof(&hashtab_search) yz414_hashtab_search;
++static typeof(&avtab_search_node) yz414_avtab_search_node;
++static typeof(&avtab_insert_nonunique) yz414_avtab_insert_nonunique;
++static typeof(&sidtab_search) yz414_sidtab_search;
++static typeof(&avc_ss_reset) yz414_avc_ss_reset;
++static typeof(&selnl_notify_policyload) yz414_selnl_notify;
++static typeof(&selinux_status_update_policyload) yz414_status_update;
++static typeof(&string_to_security_class) yz414_class_by_name;
++static typeof(&string_to_av_perm) yz414_perm_by_name;
++static DEFINE_MUTEX(yz414_lock);
++static bool yz414_ready;
++
++static YZ_LEGACY_INDIRECT_CALL int
++yz414_call_write(struct policydb *db, void *fp)
++{
++	return yz414_policydb_write(db, fp);
++}
++
++static YZ_LEGACY_INDIRECT_CALL int
++yz414_call_read(struct policydb *db, void *fp)
++{
++	return yz414_policydb_read(db, fp);
++}
++
++static YZ_LEGACY_INDIRECT_CALL void yz414_call_destroy(struct policydb *db)
++{
++	yz414_policydb_destroy(db);
++}
++
++static YZ_LEGACY_INDIRECT_CALL void *
++yz414_call_search(struct hashtab *table, const void *key)
++{
++	return yz414_hashtab_search(table, key);
++}
++
++static YZ_LEGACY_INDIRECT_CALL struct avtab_node *
++yz414_call_av_search(struct avtab *table, struct avtab_key *key)
++{
++	return yz414_avtab_search_node(table, key);
++}
++
++static YZ_LEGACY_INDIRECT_CALL struct avtab_node *
++yz414_call_av_insert(struct avtab *table, struct avtab_key *key,
++		     struct avtab_datum *datum)
++{
++	return yz414_avtab_insert_nonunique(table, key, datum);
++}
++
++static YZ_LEGACY_INDIRECT_CALL struct context *
++yz414_call_sid(struct sidtab *sidtab, u32 sid)
++{
++	return yz414_sidtab_search(sidtab, sid);
++}
++
++static YZ_LEGACY_INDIRECT_CALL int yz414_call_avc(struct selinux_avc *avc,
++						 u32 seqno)
++{
++	return yz414_avc_ss_reset(avc, seqno);
++}
++
++static YZ_LEGACY_INDIRECT_CALL void yz414_call_notify(u32 seqno)
++{
++	yz414_selnl_notify(seqno);
++}
++
++static YZ_LEGACY_INDIRECT_CALL void
++yz414_call_status(struct selinux_state *state, int seqno)
++{
++	yz414_status_update(state, seqno);
++}
++
++static YZ_LEGACY_INDIRECT_CALL u16 yz414_call_class(struct policydb *db,
++						   const char *name)
++{
++	return yz414_class_by_name(db, name);
++}
++
++static YZ_LEGACY_INDIRECT_CALL u32
++yz414_call_perm(struct policydb *db, u16 tclass, const char *name)
++{
++	return yz414_perm_by_name(db, tclass, name);
++}
++
++bool yz_policy_base_ready(void)
++{
++	return yz414_ready;
++}
++
++static u32 yz414_cred_sid(const struct cred *cred)
++{
++	const struct task_security_struct *tsec;
++
++	if (!cred)
++		return 0;
++	tsec = cred->security;
++	return tsec ? tsec->sid : 0;
++}
++
++static struct context *yz414_context(u32 sid)
++{
++	struct selinux_ss *ss = yz414_state ? yz414_state->ss : NULL;
++
++	if (!ss || !ss->sidtab || !sid)
++		return NULL;
++	return yz414_call_sid(ss->sidtab, sid);
++}
++
++static void yz414_copy_type(char *dst, size_t len, struct policydb *db,
++			    u32 type)
++{
++	const char *name;
++
++	if (!dst || !len)
++		return;
++	dst[0] = '\0';
++	if (!db || !type || type > db->p_types.nprim)
++		return;
++	name = sym_name(db, SYM_TYPES, type - 1);
++	if (name)
++		strlcpy(dst, name, len);
++}
++
++static u32 yz414_type_value(struct policydb *db, const char *name)
++{
++	struct type_datum *type;
++
++	if (!db || !name)
++		return 0;
++	type = yz414_call_search(db->p_types.table, name);
++	if (!type || type->attribute || type->value > U16_MAX)
++		return 0;
++	return type->value;
++}
++
++static u32 yz414_perms(struct policydb *db, u16 tclass,
++		       const char *const *perms, size_t count)
++{
++	u32 av = 0;
++	size_t i;
++
++	for (i = 0; i < count; i++)
++		av |= yz414_call_perm(db, tclass, perms[i]);
++	return av;
++}
++
++static int yz414_apply(struct policydb *db, u32 src, u32 tgt, u16 tclass,
++		       u32 av, bool allow)
++{
++	struct avtab_key key = {
++		.source_type = (u16)src,
++		.target_type = (u16)tgt,
++		.target_class = tclass,
++		.specified = AVTAB_ALLOWED,
++	};
++	struct avtab_datum datum = {};
++	struct avtab_node *node;
++
++	if (!av)
++		return 0;
++	if (!src || !tgt || !tclass || src > db->p_types.nprim ||
++	    tgt > db->p_types.nprim || tclass > db->p_classes.nprim)
++		return -ENOENT;
++	node = yz414_call_av_search(&db->te_avtab, &key);
++	if (!allow) {
++		if (node)
++			node->datum.u.data &= ~av;
++		return 0;
++	}
++	if (node) {
++		node->datum.u.data |= av;
++		return 0;
++	}
++	datum.u.data = av;
++	node = yz414_call_av_insert(&db->te_avtab, &key, &datum);
++	return node ? 0 : -ENOMEM;
++}
++
++static int yz414_preserve_android(void *image, size_t len, struct policydb *live)
++{
++#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
++	__le32 *config_ptr;
++	u32 config;
++
++	if (len < 24)
++		return 0;
++	config_ptr = (__le32 *)((u8 *)image + 20);
++	config = le32_to_cpu(*config_ptr);
++	if (live->android_netlink_route)
++		config |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
++#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
++	if (live->android_netlink_getneigh)
++		config |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
++#endif
++	*config_ptr = cpu_to_le32(config);
++#else
++	(void)image;
++	(void)len;
++	(void)live;
++#endif
++	return 0;
++}
++
++static int yz414_snapshot(struct policydb *out)
++{
++	struct selinux_ss *ss;
++	struct policy_file fp;
++	void *image = NULL;
++	size_t capacity;
++	size_t written;
++	int ret;
++	int attempt;
++
++	if (!yz414_state || !yz414_state->initialized || !yz414_state->ss)
++		return -EAGAIN;
++	ss = yz414_state->ss;
++	read_lock(&ss->policy_rwlock);
++	capacity = ss->policydb.len ? ss->policydb.len : 1024 * 1024;
++	read_unlock(&ss->policy_rwlock);
++	capacity += 1024 * 1024;
++
++	for (attempt = 0; attempt < 3; attempt++) {
++		struct policydb *live;
++
++		vfree(image);
++		image = vmalloc(capacity);
++		if (!image)
++			return -ENOMEM;
++		fp.data = image;
++		fp.len = capacity;
++		read_lock(&ss->policy_rwlock);
++		live = &ss->policydb;
++		ret = yz414_call_write(live, &fp);
++		if (!ret)
++			yz414_preserve_android(image, capacity - fp.len, live);
++		read_unlock(&ss->policy_rwlock);
++		if (!ret)
++			break;
++		if (ret != -EINVAL)
++			goto out_image;
++		capacity *= 2;
++	}
++	if (ret)
++		goto out_image;
++
++	written = capacity - fp.len;
++	memset(out, 0, sizeof(*out));
++	fp.data = image;
++	fp.len = written;
++	ret = yz414_call_read(out, &fp);
++	if (ret)
++		goto out_image;
++	out->len = written;
++	ret = 0;
++
++out_image:
++	vfree(image);
++	return ret;
++}
++
++static int yz414_publish(struct policydb *fresh)
++{
++	struct selinux_ss *ss = yz414_state->ss;
++	struct policydb old;
++	u32 previous;
++	u32 seqno;
++
++	yz_ksu_policy_bind();
++	write_lock_irq(&ss->policy_rwlock);
++	memcpy(&old, &ss->policydb, sizeof(old));
++	previous = ss->latest_granting;
++	memcpy(&ss->policydb, fresh, sizeof(*fresh));
++	seqno = ++ss->latest_granting;
++	write_unlock_irq(&ss->policy_rwlock);
++	memset(fresh, 0, sizeof(*fresh));
++	if (!yz_ksu_policy_advance(&ss->policydb, &old, previous, seqno))
++		pr_warn_ratelimited(
++			"yukizygisk: KernelSU using backup type lookups at SELinux generation %u\n",
++			seqno);
++	yz414_call_destroy(&old);
++	yz414_call_avc(yz414_state->avc, seqno);
++	yz414_call_notify(seqno);
++	yz414_call_status(yz414_state, seqno);
++	return 0;
++}
++
++static const char *const yz414_file_perms[] = {
++	"read", "open", "getattr", "map", "execute",
++};
++static const char *const yz414_dir_perms[] = {
++	"read", "open", "getattr", "search",
++};
++static const char *const yz414_receive_perms[] = {
++	"read", "open", "getattr", "map",
++};
++static const char *const yz414_execmem_perms[] = {
++	"execmem",
++};
++
++int yz_host_policy_init(void)
++{
++	yz414_state = (void *)yz_lookup_name_quiet("selinux_state");
++	yz414_policydb_write =
++		(void *)yz_lookup_callable_quiet("policydb_write");
++	yz414_policydb_read =
++		(void *)yz_lookup_callable_quiet("policydb_read");
++	yz414_policydb_destroy =
++		(void *)yz_lookup_callable_quiet("policydb_destroy");
++	yz414_hashtab_search =
++		(void *)yz_lookup_callable_quiet("hashtab_search");
++	yz414_avtab_search_node =
++		(void *)yz_lookup_callable_quiet("avtab_search_node");
++	yz414_avtab_insert_nonunique =
++		(void *)yz_lookup_callable_quiet("avtab_insert_nonunique");
++	yz414_sidtab_search =
++		(void *)yz_lookup_callable_quiet("sidtab_search");
++	yz414_avc_ss_reset = (void *)yz_lookup_callable_quiet("avc_ss_reset");
++	yz414_selnl_notify =
++		(void *)yz_lookup_callable_quiet("selnl_notify_policyload");
++	yz414_status_update = (void *)yz_lookup_callable_quiet(
++		"selinux_status_update_policyload");
++	yz414_class_by_name =
++		(void *)yz_lookup_callable_quiet("string_to_security_class");
++	yz414_perm_by_name =
++		(void *)yz_lookup_callable_quiet("string_to_av_perm");
++
++	yz414_ready = yz414_state && yz414_policydb_write &&
++		      yz414_policydb_read && yz414_policydb_destroy &&
++		      yz414_hashtab_search && yz414_avtab_search_node &&
++		      yz414_avtab_insert_nonunique && yz414_sidtab_search &&
++		      yz414_avc_ss_reset && yz414_selnl_notify &&
++		      yz414_status_update && yz414_class_by_name &&
++		      yz414_perm_by_name;
++	if (!yz414_ready) {
++		pr_warn("yukizygisk: 4.14 SELinux editor symbols missing\n");
++		return 0;
++	}
++	yz_ksu_policy_bind();
++	pr_info("yukizygisk: 4.14 policydb editor ready\n");
++	return 0;
++}
++
++void yz_host_policy_exit(void)
++{
++	mutex_lock(&yz414_lock);
++	yz_ksu_policy_unbind();
++	yz414_ready = false;
++	yz414_state = NULL;
++	mutex_unlock(&yz414_lock);
++}
++
++void yz_host_policy_select_temporary(void)
++{
++	mutex_lock(&yz414_lock);
++	if (yz414_ready)
++		yz_ksu_policy_bind();
++	mutex_unlock(&yz414_lock);
++}
++
++bool yz_host_policy_cred_has_type(const struct cred *cred,
++				  const char *type_name)
++{
++	struct context *ctx;
++	const char *name;
++	u32 sid;
++	bool match = false;
++
++	if (!yz414_ready || !type_name || !yz414_state->ss)
++		return false;
++	sid = yz414_cred_sid(cred);
++	if (!sid)
++		return false;
++	read_lock(&yz414_state->ss->policy_rwlock);
++	ctx = yz414_context(sid);
++	if (ctx && ctx->type && ctx->type <= yz414_state->ss->policydb.p_types.nprim) {
++		name = sym_name(&yz414_state->ss->policydb, SYM_TYPES,
++				ctx->type - 1);
++		match = name && !strcmp(name, type_name);
++	}
++	read_unlock(&yz414_state->ss->policy_rwlock);
++	return match;
++}
++
++static int yz414_allow_named(struct policydb *db, const char *source,
++			     const char *target, const char *class_name,
++			     const char *const *perms, size_t count)
++{
++	u32 src = yz414_type_value(db, source);
++	u32 tgt = yz414_type_value(db, target);
++	u16 tclass = yz414_call_class(db, class_name);
++	u32 av;
++
++	if (!src || !tgt || !tclass)
++		return -ENOENT;
++	av = yz414_perms(db, tclass, perms, count);
++	if (!av)
++		return -ENOENT;
++	return yz414_apply(db, src, tgt, tclass, av, true);
++}
++
++static int yz414_allow_all_sources(struct policydb *db, u32 target,
++				   const char *class_name,
++				   const char *const *perms, size_t count)
++{
++	u16 tclass = yz414_call_class(db, class_name);
++	u32 av;
++	u32 src;
++
++	if (!tclass)
++		return -ENOENT;
++	av = yz414_perms(db, tclass, perms, count);
++	if (!av)
++		return -ENOENT;
++	for (src = 1; src <= db->p_types.nprim; src++) {
++		const char *name = sym_name(db, SYM_TYPES, src - 1);
++		struct type_datum *type;
++
++		if (!(src & 255))
++			cond_resched();
++		if (!name)
++			continue;
++		type = yz414_call_search(db->p_types.table, name);
++		if (!type || type->attribute)
++			continue;
++		if (yz414_apply(db, src, target, tclass, av, true))
++			return -ENOMEM;
++	}
++	return 0;
++}
++
++int yz_host_policy_prepare_runtime_current(void)
++{
++	static const char *const socket_perms[] = {
++		"read", "write", "connectto", "getopt", "getattr",
++	};
++	static const char *const fd_perms[] = { "use" };
++	static const char *const fifo_perms[] = {
++		"read", "write", "open", "getattr",
++	};
++	static const char *const memfd_perms[] = {
++		"execute", "getattr", "map", "read", "write",
++	};
++	static const char *const signal_perms[] = { "sigchld" };
++	struct policydb fresh;
++	struct context *ctx;
++	char target_name[64];
++	u32 sid;
++	u32 target;
++	int ret;
++
++	if (!yz414_ready)
++		return -EOPNOTSUPP;
++	ret = yz_policy_base_lock();
++	if (ret)
++		return ret;
++	sid = yz414_cred_sid(current_cred());
++	read_lock(&yz414_state->ss->policy_rwlock);
++	ctx = yz414_context(sid);
++	target = ctx ? ctx->type : 0;
++	yz414_copy_type(target_name, sizeof(target_name),
++			&yz414_state->ss->policydb, target);
++	read_unlock(&yz414_state->ss->policy_rwlock);
++	if (!target) {
++		ret = -EINVAL;
++		goto out;
++	}
++
++	ret = yz414_snapshot(&fresh);
++	if (ret)
++		goto out;
++	ret = yz414_allow_all_sources(&fresh, target, "unix_stream_socket",
++				      socket_perms, ARRAY_SIZE(socket_perms));
++	if (!ret)
++		ret = yz414_allow_all_sources(&fresh, target, "fd", fd_perms,
++					      ARRAY_SIZE(fd_perms));
++	if (!ret)
++		ret = yz414_allow_all_sources(&fresh, target, "fifo_file",
++					      fifo_perms, ARRAY_SIZE(fifo_perms));
++	if (!ret)
++		ret = yz414_allow_all_sources(&fresh, target, "process",
++					      signal_perms,
++					      ARRAY_SIZE(signal_perms));
++	if (!ret) {
++		u16 memfd = yz414_call_class(&fresh, "memfd_file");
++
++		if (memfd)
++			ret = yz414_allow_all_sources(
++				&fresh, target, "memfd_file", memfd_perms,
++				ARRAY_SIZE(memfd_perms));
++	}
++	if (!ret)
++		ret = yz414_allow_named(&fresh, "system_server", "system_server",
++					"process", yz414_execmem_perms,
++					ARRAY_SIZE(yz414_execmem_perms));
++	if (ret) {
++		yz414_call_destroy(&fresh);
++		goto out;
++	}
++	ret = yz414_publish(&fresh);
++	if (!ret)
++		pr_info("yukizygisk: 4.14 runtime policy allowed for %s\n",
++			target_name);
++out:
++	yz_policy_base_unlock();
++	return ret;
++}
++
++int yz_fixed_policy_live_error(const struct cred *cred,
++			       struct yz_fixed_policy_status *detail)
++{
++	(void)cred;
++	(void)detail;
++	return 0;
++}
++
++int yz_fixed_policy_validate(const struct yz_fixed_policy_config *config)
++{
++	(void)config;
++	return 0;
++}
++
++int yz_fixed_policy_verify(const struct yz_fixed_policy_config *config,
++			   const struct cred *cred,
++			   struct yz_fixed_policy_status *detail)
++{
++	(void)config;
++	(void)cred;
++	(void)detail;
++	return 0;
++}
++
++int yz_fixed_policy_check(struct file *file, const struct cred *cred,
++			  bool receive_only)
++{
++	(void)file;
++	(void)cred;
++	(void)receive_only;
++	return 0;
++}
++
++int yz_fixed_policy_check_execmem(const struct cred *cred)
++{
++	(void)cred;
++	return 0;
++}
++
++int yz_fixed_policy_label(struct file *file, const struct cred *receiver)
++{
++	(void)file;
++	(void)receiver;
++	return 0;
++}
++
++int yz_policy_base_lock(void)
++{
++	if (!yz414_ready)
++		return -EOPNOTSUPP;
++	mutex_lock(&yz414_lock);
++	if (!yz414_ready) {
++		mutex_unlock(&yz414_lock);
++		return -EOPNOTSUPP;
++	}
++	return 0;
++}
++
++void yz_policy_base_unlock(void)
++{
++	mutex_unlock(&yz414_lock);
++}
++
++int yz_policy_base_get_file_load_keys(
++	struct file *file, const struct cred *cred, bool include_dir,
++	enum yz_policy_tmpfs_access tmpfs_access,
++	struct yz_policy_file_load_keys *keys, char *src_name,
++	size_t src_name_size, char *tgt_name, size_t tgt_name_size)
++{
++	const char *const *tmpfs_perms = NULL;
++	struct inode_security_struct *isec;
++	struct policydb *db;
++	struct context *scontext;
++	struct context *tcontext;
++	u32 ssid;
++	u32 tsid;
++	u16 file_class;
++	u32 tmpfs_type = 0;
++	size_t tmpfs_count = 0;
++	int ret = 0;
++
++	if (!file || !cred || !keys)
++		return -EINVAL;
++	switch (tmpfs_access) {
++	case YZ_POLICY_TMPFS_NONE:
++	case YZ_POLICY_FILE_RECEIVE:
++		break;
++	case YZ_POLICY_TMPFS_LOAD:
++		tmpfs_perms = yz414_file_perms;
++		tmpfs_count = ARRAY_SIZE(yz414_file_perms);
++		break;
++	case YZ_POLICY_TMPFS_RECEIVE:
++		tmpfs_perms = yz414_receive_perms;
++		tmpfs_count = ARRAY_SIZE(yz414_receive_perms);
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	*keys = (struct yz_policy_file_load_keys){};
++	isec = yz_selinux_inode(file_inode(file));
++	if (IS_ERR(isec))
++		return PTR_ERR(isec);
++	if (!isec)
++		return -EINVAL;
++	ssid = yz414_cred_sid(cred);
++	tsid = isec->sid;
++	if (!ssid || !tsid)
++		return -EINVAL;
++
++	read_lock(&yz414_state->ss->policy_rwlock);
++	db = &yz414_state->ss->policydb;
++	scontext = yz414_context(ssid);
++	tcontext = yz414_context(tsid);
++	file_class = yz414_call_class(db, "file");
++	if (!scontext || !tcontext || !file_class) {
++		ret = -ENOENT;
++		goto unlock;
++	}
++	keys->file.src_type = scontext->type;
++	keys->file.tgt_type = tcontext->type;
++	keys->file.tclass = file_class;
++	keys->file_required_av = yz414_perms(
++		db, file_class,
++		tmpfs_access == YZ_POLICY_FILE_RECEIVE ? yz414_receive_perms
++						       : yz414_file_perms,
++		tmpfs_access == YZ_POLICY_FILE_RECEIVE
++			? ARRAY_SIZE(yz414_receive_perms)
++			: ARRAY_SIZE(yz414_file_perms));
++	if (include_dir) {
++		u16 dir_class = yz414_call_class(db, "dir");
++
++		if (!dir_class) {
++			ret = -ENOENT;
++			goto unlock;
++		}
++		keys->dir.src_type = scontext->type;
++		keys->dir.tgt_type = tcontext->type;
++		keys->dir.tclass = dir_class;
++		keys->dir_required_av =
++			yz414_perms(db, dir_class, yz414_dir_perms,
++				    ARRAY_SIZE(yz414_dir_perms));
++	}
++	if (tmpfs_perms)
++		tmpfs_type = yz414_type_value(db, "tmpfs");
++	if (tmpfs_type) {
++		if (tmpfs_type == tcontext->type)
++			keys->file_required_av = 0;
++		keys->tmpfs.src_type = scontext->type;
++		keys->tmpfs.tgt_type = tmpfs_type;
++		keys->tmpfs.tclass = file_class;
++		keys->tmpfs_required_av =
++			yz414_perms(db, file_class, tmpfs_perms, tmpfs_count);
++	}
++	yz414_copy_type(src_name, src_name_size, db, scontext->type);
++	yz414_copy_type(tgt_name, tgt_name_size, db, tcontext->type);
++unlock:
++	read_unlock(&yz414_state->ss->policy_rwlock);
++	return ret;
++}
++
++int yz_policy_base_get_execmem_key(const struct cred *cred,
++				   struct yz_policy_key *key, u32 *required_av,
++				   char *src_name, size_t src_name_size)
++{
++	struct context *scontext;
++	struct policydb *db;
++	u16 process;
++	u32 ssid;
++	int ret = 0;
++
++	if (!key || !required_av)
++		return -EINVAL;
++	*key = (struct yz_policy_key){};
++	*required_av = 0;
++	ssid = yz414_cred_sid(cred);
++	if (!ssid)
++		return -EINVAL;
++	read_lock(&yz414_state->ss->policy_rwlock);
++	db = &yz414_state->ss->policydb;
++	scontext = yz414_context(ssid);
++	process = yz414_call_class(db, "process");
++	if (!scontext || !process) {
++		ret = -ENOENT;
++		goto unlock;
++	}
++	key->src_type = scontext->type;
++	key->tgt_type = scontext->type;
++	key->tclass = process;
++	*required_av = yz414_perms(db, process, yz414_execmem_perms,
++				   ARRAY_SIZE(yz414_execmem_perms));
++	yz414_copy_type(src_name, src_name_size, db, scontext->type);
++unlock:
++	read_unlock(&yz414_state->ss->policy_rwlock);
++	return ret;
++}
++
++u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *key)
++{
++	struct avtab_key avkey;
++	struct avtab_node *node;
++	u32 av = 0;
++
++	if (!key || !yz414_ready)
++		return 0;
++	avkey.source_type = (u16)key->src_type;
++	avkey.target_type = (u16)key->tgt_type;
++	avkey.target_class = key->tclass;
++	avkey.specified = AVTAB_ALLOWED;
++	read_lock(&yz414_state->ss->policy_rwlock);
++	node = yz414_call_av_search(&yz414_state->ss->policydb.te_avtab, &avkey);
++	if (node)
++		av = node->datum.u.data;
++	read_unlock(&yz414_state->ss->policy_rwlock);
++	return av;
++}
++
++static int yz414_commit(const struct yz_policy_key *file_key, u32 file_av,
++			const struct yz_policy_key *dir_key, u32 dir_av,
++			const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
++			const struct yz_policy_key *process_key, u32 process_av,
++			bool allow)
++{
++	struct policydb fresh;
++	int ret;
++
++	if (!file_av && !dir_av && !tmpfs_av && !process_av)
++		return 0;
++	ret = yz414_snapshot(&fresh);
++	if (ret)
++		return ret;
++	if (!ret && file_av)
++		ret = yz414_apply(&fresh, file_key->src_type, file_key->tgt_type,
++				  file_key->tclass, file_av, allow);
++	if (!ret && dir_av)
++		ret = yz414_apply(&fresh, dir_key->src_type, dir_key->tgt_type,
++				  dir_key->tclass, dir_av, allow);
++	if (!ret && tmpfs_av)
++		ret = yz414_apply(&fresh, tmpfs_key->src_type,
++				  tmpfs_key->tgt_type, tmpfs_key->tclass,
++				  tmpfs_av, allow);
++	if (!ret && process_av)
++		ret = yz414_apply(&fresh, process_key->src_type,
++				  process_key->tgt_type, process_key->tclass,
++				  process_av, allow);
++	if (ret) {
++		yz414_call_destroy(&fresh);
++		return ret;
++	}
++	return yz414_publish(&fresh);
++}
++
++int yz_policy_base_commit_allow_locked(
++	const struct yz_policy_key *file_key, u32 file_av,
++	const struct yz_policy_key *dir_key, u32 dir_av,
++	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
++	const struct yz_policy_key *process_key, u32 process_av)
++{
++	return yz414_commit(file_key, file_av, dir_key, dir_av, tmpfs_key,
++			    tmpfs_av, process_key, process_av, true);
++}
++
++int yz_policy_base_commit_restore_locked(
++	const struct yz_policy_key *file_key, u32 file_av,
++	const struct yz_policy_key *dir_key, u32 dir_av,
++	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
++	const struct yz_policy_key *process_key, u32 process_av)
++{
++	return yz414_commit(file_key, file_av, dir_key, dir_av, tmpfs_key,
++			    tmpfs_av, process_key, process_av, false);
++}
++
++#endif
 diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
 index b55aa0f..26263ba 100644
 --- a/kernel/host/runtime.c
@@ -874,18 +1574,3 @@ index 397059f..444cc86 100644
  
  struct callback_head *
  yz_task_work_cancel_match(struct task_struct *task,
- diff --git a/kernel/core/module_sysfs.c b/kernel/core/module_sysfs.c
---- a/kernel/core/module_sysfs.c
-+++ b/kernel/core/module_sysfs.c
-@@ -75,8 +75,9 @@ static void yz_module_sect_attrs_remove(struct module *mod)
- 	if (!grp)
- 		return;
- 	sysfs_remove_group(&mod->mkobj.kobj, grp);
--	for (i = 0; grp->bin_attrs[i]; i++)
--		kfree(grp->bin_attrs[i]->attr.name);
-+	if (grp->bin_attrs)
-+		for (i = 0; grp->bin_attrs[i]; i++)
-+			kfree(grp->bin_attrs[i]->attr.name);
- #ifdef YZ_MODULE_SECT_SEPARATE_BIN_ATTRS
- 	kfree(grp->bin_attrs);
- #endif
