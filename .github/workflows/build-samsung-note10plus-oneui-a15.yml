@@ -106,7 +106,7 @@ jobs:
           if grep -q yz414_notify_prctl kernel/sys.c; then
             echo "bridge already applied"
           else
-            patch -p1 --forward < "$GITHUB_WORKSPACE/Patches/yukizygisk-4.14-kernel.patch"
+            patch -p1 --forward < /tmp/Patches/yukizygisk-4.14-kernel.patch
           fi
           grep -q yz414_notify_setresuid kernel/sys.c
           test -f kernel/yukizygisk_bridge.c
@@ -486,7 +486,7 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
           git clone --depth 1 https://github.com/Rouyashiki/YukiZygisk.git "$GITHUB_WORKSPACE/YukiZygisk"
           patch -p1 --forward -d "$GITHUB_WORKSPACE/YukiZygisk" \
-            < "$GITHUB_WORKSPACE/Patches/yukizygisk-4.14-module.patch"
+            < /tmp/Patches/yukizygisk-4.14-module.patch
           make -C "$GITHUB_WORKSPACE/device_kernel" -j"$(nproc)" \
             O=out ARCH="${{ env.KERNEL_ARCH }}" \
             CC="ccache clang" ${{ env.CUSTOM_CMDS }} ${{ env.EXTRA_CMDS }} \
