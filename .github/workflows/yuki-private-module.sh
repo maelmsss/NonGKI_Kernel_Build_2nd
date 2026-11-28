@@ -107,6 +107,24 @@ PKG="$YZ/build/package"
 rm -rf "$PKG"
 mkdir -p "$PKG/bin" "$PKG/lkm" "$PKG/lib64" "$PKG/lib"
 cp -a "$YZ/module/." "$PKG/"
+python3 - "$PKG/customize.sh" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text()
+old = '''if ! KMI="$(yz_detect_kmi "$KERNEL_RELEASE")"; then
+	ui_print "- Cannot detect GKI KMI from kernel release: $KERNEL_RELEASE"
+	yz_select_kmi "$MODPATH" ||
+		abort "! Cannot select KMI: no packaged LKM or volume-key input unavailable/timed out"
+fi'''
+new = '''if ! KMI="$(yz_detect_kmi "$KERNEL_RELEASE")"; then
+	ui_print "- Cannot detect GKI KMI from kernel release: $KERNEL_RELEASE"
+	KMI=android13-5.10
+	ui_print "- Using packaged 4.14 module as $KMI"
+fi'''
+if old not in t:
+    raise SystemExit('customize.sh KMI block not found')
+p.write_text(t.replace(old, new, 1))
+PY
 cp -a "$YZ/build/webui" "$PKG/webroot"
 cp "$YZ/kernel/yukizygisk.ko" "$PKG/lkm/${KMI_NAME}_yukizygisk.ko"
 cp "$YZ/build/out/viola" "$PKG/bin/viola"
