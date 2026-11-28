@@ -593,7 +593,7 @@ index 8374666..9ed026c 100644
  #include "host/host.h"
  #include "core/auth.h"
 diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
-index 4e5c646..7803106 100644
+index 4e5c646..666649b 100644
 --- a/kernel/host/patch_text.c
 +++ b/kernel/host/patch_text.c
 @@ -21,17 +21,29 @@
@@ -648,6 +648,73 @@ index 4e5c646..7803106 100644
  	if (!yz_init_mm || !yz_set_fixmap || !yz_copy_to_kernel_nofault ||
  	    !yz_flush_dcache_area || !yz_flush_icache_range)
  #endif
+@@ -77,7 +96,6 @@ static unsigned long yz_phys_from_virt(unsigned long addr, int *err)
+ {
+ 	struct mm_struct *mm = yz_init_mm;
+ 	pgd_t *pgd;
+-	p4d_t *p4d;
+ 	pud_t *pud;
+ 	pmd_t *pmd;
+ 	pte_t *pte;
+@@ -90,28 +108,44 @@ static unsigned long yz_phys_from_virt(unsigned long addr, int *err)
+ 	if (pgd_none(*pgd) || pgd_bad(*pgd))
+ 		goto fail;
+ 
+-	p4d = p4d_offset(pgd, addr);
+-	if (p4d_none(*p4d) || p4d_bad(*p4d))
+-		goto fail;
+-#if defined(p4d_leaf)
+-	if (p4d_leaf(*p4d))
+-		return __p4d_to_phys(*p4d) + (addr & ~P4D_MASK);
+-#endif
++	/*
++	 * This 4.14 kernel folds p4d into pgd (3-level tables). Block
++	 * entries have no table bit, so they must be accepted before the
++	 * *_bad() checks. Kernel data is mapped in 2MB or 1GB blocks.
++	 */
++#if defined(p4d_offset) && !defined(__PAGETABLE_P4D_FOLDED)
++	{
++		p4d_t *p4d = p4d_offset(pgd, addr);
+ 
+-	pud = pud_offset(p4d, addr);
+-	if (pud_none(*pud) || pud_bad(*pud))
++		if (p4d_none(*p4d) || p4d_bad(*p4d))
++			goto fail;
++		pud = pud_offset(p4d, addr);
++	}
++#else
++	pud = pud_offset(pgd, addr);
++#endif
++	if (pud_none(*pud))
+ 		goto fail;
+-#if defined(pud_leaf)
+-	if (pud_leaf(*pud))
+-		return __pud_to_phys(*pud) + (addr & ~PUD_MASK);
++#if defined(pud_sect)
++	if (pud_sect(*pud))
++		return (pud_val(*pud) & PHYS_MASK & PUD_MASK) |
++		       (addr & ~PUD_MASK);
+ #endif
++	if (pud_bad(*pud))
++		goto fail;
+ 
+ 	pmd = pmd_offset(pud, addr);
+-#if defined(pmd_leaf)
++	if (pmd_none(*pmd))
++		goto fail;
++#if defined(pmd_sect)
++	if (pmd_sect(*pmd))
++		return (pmd_val(*pmd) & PHYS_MASK & PMD_MASK) |
++		       (addr & ~PMD_MASK);
++#elif defined(pmd_leaf)
+ 	if (pmd_leaf(*pmd))
+ 		return __pmd_to_phys(*pmd) + (addr & ~PMD_MASK);
+ #endif
+-	if (pmd_none(*pmd) || pmd_bad(*pmd))
++	if (pmd_bad(*pmd))
+ 		goto fail;
+ 
+ 	pte = pte_offset_kernel(pmd, addr);
 diff --git a/kernel/host/policy.c b/kernel/host/policy.c
 index 1a7bec7..f48c608 100644
 --- a/kernel/host/policy.c
