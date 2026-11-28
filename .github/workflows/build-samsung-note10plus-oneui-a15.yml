@@ -480,47 +480,13 @@ jobs:
 
       - name: Build YukiZygisk module
         shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$GITHUB_WORKSPACE/clang-custom/bin:$PATH"
-          git clone --depth 1 https://github.com/Rouyashiki/YukiZygisk.git "$GITHUB_WORKSPACE/YukiZygisk"
-          patch -p1 --forward -d "$GITHUB_WORKSPACE/YukiZygisk" \
-            < /tmp/Patches/yukizygisk-4.14-module.patch
-                    mkdir -p "$GITHUB_WORKSPACE/YukiZygisk/build/viola"
-          cat > "$GITHUB_WORKSPACE/YukiZygisk/build/viola/viola_build.h" << 'EOF'
-          #ifndef YUKIZYGISK_VIOLA_BUILD_H
-          #define YUKIZYGISK_VIOLA_BUILD_H
-          #define VIOLA_RELEASE_ID_BYTES {0}
-          #define VIOLA_TRUST_ID_BYTES {0}
-          #define VIOLA_PUBLIC_KEY_BYTES {0}
-          #define VIOLA_PRIMARY_PUBLIC_KEY_BYTES {0}
-          #define VIOLA_SIGNER_FINGERPRINT_BYTES {0}
-          #define VIOLA_PRIMARY_FINGERPRINT_BYTES {0}
-          #define VIOLA_PROFILE 2u
-          #define VIOLA_PROFILE_NAME "private"
-          #define VIOLA_VERSION_CODE 1ull
-          #ifndef VIOLA_BUILD_KMI
-          #define VIOLA_BUILD_KMI 414u
-          #endif
-          #endif
-          EOF
-          cat > "$GITHUB_WORKSPACE/YukiZygisk/build/viola/viola_loader.h" << 'EOF'
-          #ifndef YUKIZYGISK_VIOLA_LOADER_H
-          #define YUKIZYGISK_VIOLA_LOADER_H
-          #define VIOLA_LOADER_SHA512_BYTES {0}
-          #endif
-          EOF
-          make -C "$GITHUB_WORKSPACE/device_kernel" -j"$(nproc)" \
-            O=out ARCH="${{ env.KERNEL_ARCH }}" \
-            CC="ccache clang" ${{ env.CUSTOM_CMDS }} ${{ env.EXTRA_CMDS }} \
-            M="$GITHUB_WORKSPACE/YukiZygisk/kernel" modules
-          cp "$GITHUB_WORKSPACE/YukiZygisk/kernel/yukizygisk.ko" "$GITHUB_WORKSPACE/yukizygisk.ko"
+        run: bash "$GITHUB_WORKSPACE/.github/workflows/yuki-private-module.sh"
 
-      - name: Upload yukizygisk.ko
+      - name: Upload YukiZygisk module
         uses: actions/upload-artifact@v4
         with:
-          name: yukizygisk-ko
-          path: yukizygisk.ko
+          name: yukizygisk-module
+          path: YukiZygisk-d2s.zip
           
       - name: ❗ Samsung Kernel Pack Process
         shell: bash
