@@ -874,3 +874,18 @@ index 397059f..444cc86 100644
  
  struct callback_head *
  yz_task_work_cancel_match(struct task_struct *task,
+ diff --git a/kernel/core/module_sysfs.c b/kernel/core/module_sysfs.c
+--- a/kernel/core/module_sysfs.c
++++ b/kernel/core/module_sysfs.c
+@@ -75,8 +75,9 @@ static void yz_module_sect_attrs_remove(struct module *mod)
+ 	if (!grp)
+ 		return;
+ 	sysfs_remove_group(&mod->mkobj.kobj, grp);
+-	for (i = 0; grp->bin_attrs[i]; i++)
+-		kfree(grp->bin_attrs[i]->attr.name);
++	if (grp->bin_attrs)
++		for (i = 0; grp->bin_attrs[i]; i++)
++			kfree(grp->bin_attrs[i]->attr.name);
+ #ifdef YZ_MODULE_SECT_SEPARATE_BIN_ATTRS
+ 	kfree(grp->bin_attrs);
+ #endif
