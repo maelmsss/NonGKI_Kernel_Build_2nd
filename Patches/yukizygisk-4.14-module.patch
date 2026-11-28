@@ -1,4 +1,5 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
+index 30a78b2..eef9c26 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -1,3 +1,4 @@
@@ -6,17 +7,84 @@ diff --git a/kernel/Kbuild b/kernel/Kbuild
  # SPDX-License-Identifier: Apache-2.0 OR GPL-2.0
  #
  # YukiZygisk - Kernel build rules for the standalone LKM.
+@@ -47,9 +48,9 @@ yukizygisk-objs := \
+ ccflags-y += -I$(src)
+ VIOLA_BUILD_DIR ?= $(src)/../build/viola
+ ccflags-y += -I$(src)/../shared/viola -I$(VIOLA_BUILD_DIR)
+-CFLAGS_core/viola_shared.o += -std=gnu11
+-CFLAGS_core/viola_monocypher.o += -std=gnu11 -DVIOLA_NO_ARGON2
+-CFLAGS_core/viola_ed25519.o += -std=gnu11
++CFLAGS_viola_shared.o += -std=gnu11
++CFLAGS_viola_monocypher.o += -std=gnu11 -DVIOLA_NO_ARGON2
++CFLAGS_viola_ed25519.o += -std=gnu11
+ ifneq ($(strip $(VIOLA_KMI_ID)),)
+ ccflags-y += -DVIOLA_KMI_ID=$(VIOLA_KMI_ID) -DVIOLA_BUILD_KMI=$(VIOLA_KMI_ID)
+ endif
+@@ -61,7 +62,7 @@ ccflags-y += -Wno-declaration-after-statement
+ ccflags-y += -Wno-missing-braces
+ ccflags-y += -Wno-unused-function
+ ccflags-y += -Wno-unused-variable
+-CFLAGS_host/policy.o += -DDYNAMIC_DEBUG_MODULE
++CFLAGS_policy.o += -DDYNAMIC_DEBUG_MODULE
+ 
+ # Module sysfs metadata is private to the target kernel. Probe its allocation
+ # layout so backports use the matching cleanup, independently of the version.
+@@ -70,10 +71,10 @@ ifeq ($(wildcard $(yz-module-sysfs-src)),)
+ yz-module-sysfs-src := $(srctree)/kernel/module.c
+ endif
+ ifneq ($(shell sed -n '/^struct module_notes_attrs {/,/^};/p' $(yz-module-sysfs-src) | grep -c 'struct attribute_group grp'),0)
+-CFLAGS_core/module_sysfs.o += -DYZ_MODULE_NOTES_USE_GROUP
++CFLAGS_module_sysfs.o += -DYZ_MODULE_NOTES_USE_GROUP
+ endif
+ ifneq ($(shell grep -c 'kfree(sect_attrs->grp.bin_attrs)' $(yz-module-sysfs-src)),0)
+-CFLAGS_core/module_sysfs.o += -DYZ_MODULE_SECT_SEPARATE_BIN_ATTRS
++CFLAGS_module_sysfs.o += -DYZ_MODULE_SECT_SEPARATE_BIN_ATTRS
+ endif
+ 
+ ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h; echo $$?),0)
 diff --git a/kernel/compat_k414.h b/kernel/compat_k414.h
 new file mode 100644
+index 0000000..56ae477
 --- /dev/null
 +++ b/kernel/compat_k414.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,91 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef YZ_COMPAT_K414_H
 +#define YZ_COMPAT_K414_H
 +
 +#include <linux/types.h>
 +#include <linux/version.h>
++#include <linux/pid.h>
++#include <linux/sched.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
++#define PIDTYPE_TGID ((enum pid_type)PIDTYPE_MAX)
++static inline struct pid *yz414_get_task_pid(struct task_struct *task,
++					     enum pid_type type)
++{
++	if ((int)type == (int)PIDTYPE_MAX)
++		return get_task_pid(task->group_leader, PIDTYPE_PID);
++	return get_task_pid(task, type);
++}
++#define get_task_pid(task, type) yz414_get_task_pid(task, type)
++static inline struct task_struct *yz414_pid_task(struct pid *pid,
++						 enum pid_type type)
++{
++	if ((int)type == (int)PIDTYPE_MAX)
++		type = PIDTYPE_PID;
++	return pid_task(pid, type);
++}
++#define pid_task(pid, type) yz414_pid_task(pid, type)
++static inline struct task_struct *yz414_get_pid_task(struct pid *pid,
++						     enum pid_type type)
++{
++	if ((int)type == (int)PIDTYPE_MAX)
++		type = PIDTYPE_PID;
++	return get_pid_task(pid, type);
++}
++#define get_pid_task(pid, type) yz414_get_pid_task(pid, type)
++#endif
++
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 5, 0)
 +#include <linux/file.h>
@@ -71,7 +139,38 @@ new file mode 100644
 +#endif
 +
 +#endif
+diff --git a/kernel/core/auth.c b/kernel/core/auth.c
+index deb1a8f..1aded63 100644
+--- a/kernel/core/auth.c
++++ b/kernel/core/auth.c
+@@ -348,6 +348,17 @@ static bool yz_auth_record_exec(struct yz_auth_session *s,
+ 		struct files_struct *files = current->files;
+ 		struct fdtable *fdt;
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++		if (role != YZ_VIOLA_ARMED32 || !yz_auth_tango_image(bprm->file) ||
++		    !(bprm->interp_flags & BINPRM_FLAGS_EXECFD) || !files)
++			return false;
++		spin_lock(&files->file_lock);
++		fdt = files_fdtable(files);
++		if (bprm->interp_data < fdt->max_fds)
++			translated = yz_auth_same_image(image,
++				rcu_dereference_raw(fdt->fd[bprm->interp_data]));
++		spin_unlock(&files->file_lock);
++#else
+ 		if (role != YZ_VIOLA_ARMED32 || !yz_auth_tango_image(bprm->file) ||
+ 		    !bprm->have_execfd || bprm->execfd < 0 || !files)
+ 			return false;
+@@ -357,6 +368,7 @@ static bool yz_auth_record_exec(struct yz_auth_session *s,
+ 			translated = yz_auth_same_image(image,
+ 				rcu_dereference_raw(fdt->fd[bprm->execfd]));
+ 		spin_unlock(&files->file_lock);
++#endif
+ 		if (!translated)
+ 			return false;
+ 	}
 diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
+index 31d4140..28057c4 100644
 --- a/kernel/core/bootstrap.c
 +++ b/kernel/core/bootstrap.c
 @@ -10,7 +10,9 @@
@@ -84,7 +183,7 @@ diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
  #include <linux/module.h>
  #include <linux/ptrace.h>
  #include <linux/sched.h>
-@@ -37,8 +39,10 @@
+@@ -37,8 +39,10 @@ struct yz_control_session {
  	bool launcher;
  };
  
@@ -95,7 +194,7 @@ diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
  static bool yz_bootstrap_registered;
  
  /* The probe only queues bounded work. Image reads, hashing and authorization
-@@ -79,6 +83,7 @@
+@@ -79,6 +83,7 @@ static void yz_queue_control_session(void __user *out_fd, bool launcher)
  	}
  }
  
@@ -103,7 +202,7 @@ diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
  static int yz_bootstrap_prctl_pre(struct kprobe *kp, struct pt_regs *regs)
  {
  #if defined(CONFIG_ARM64)
-@@ -148,15 +153,46 @@
+@@ -148,15 +153,46 @@ static int yz_bootstrap_register_prctl_hook(void)
  #endif
  }
  
@@ -150,7 +249,18 @@ diff --git a/kernel/core/bootstrap.c b/kernel/core/bootstrap.c
  	}
 +#endif
  }
+diff --git a/kernel/core/viola_monocypher.c b/kernel/core/viola_monocypher.c
+index f9c1a00..039ccf8 100644
+--- a/kernel/core/viola_monocypher.c
++++ b/kernel/core/viola_monocypher.c
+@@ -14,4 +14,5 @@
+ #define u8 viola_mono_u8
+ #define u32 viola_mono_u32
+ #define u64 viola_mono_u64
++#undef current
+ #include "../../shared/viola/vendor/monocypher.c"
 diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
+index ec925d4..ad9dcb6 100644
 --- a/kernel/feature/lifecycle.c
 +++ b/kernel/feature/lifecycle.c
 @@ -32,6 +32,8 @@
@@ -162,7 +272,7 @@ diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
  enum yz_lifecycle_state {
  	YZ_LIFECYCLE_FORKED, /* born from zygote; identity not yet known */
  	YZ_LIFECYCLE_SPECIALIZED, /* dropped to its app uid */
-@@ -313,10 +315,18 @@
+@@ -313,10 +315,18 @@ static void yz_lifecycle_on_sys_exit(void *data, struct pt_regs *regs, long ret)
  	yz_lifecycle_on_setresuid((uid_t)-1, current_uid().val);
  }
  
@@ -181,7 +291,7 @@ diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
  	ret = yz_lifecycle_register_tracepoint(
  	    &yz_lifecycle_trace_sys_exit_tp, "sys_exit",
  	    (void *)yz_lifecycle_on_sys_exit);
-@@ -329,6 +339,11 @@
+@@ -329,6 +339,11 @@ static int yz_lifecycle_tracepoint_init(void)
  
  static void yz_lifecycle_tracepoint_exit(void)
  {
@@ -194,9 +304,10 @@ diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
  		return;
  	yz_lifecycle_unregister_tracepoint(&yz_lifecycle_trace_sys_exit_tp,
 diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
+index 24a98b2..143bbdf 100644
 --- a/kernel/host/lsm.c
 +++ b/kernel/host/lsm.c
-@@ -126,7 +126,7 @@
+@@ -126,7 +126,7 @@ static int yz_lsm_hook_apply(struct yz_host_lsm_hook *hook)
  	void **selected_slot = NULL;
  	void *selected_origin = NULL;
  	size_t i;
@@ -205,7 +316,7 @@ diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
  	unsigned long heads_addr;
  	struct hlist_head *head;
  	struct security_hook_list *selected_entry = NULL;
-@@ -419,6 +419,122 @@
+@@ -419,6 +419,122 @@ static int yz_lsm_hook_apply(struct yz_host_lsm_hook *hook)
  	pr_info("yukizygisk: lsm_hook patched %s slot %px from %px to %px\n",
  		hook->head_name ?: "unknown", selected_slot, selected_origin,
  		hook->replacement);
@@ -329,6 +440,7 @@ diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
  	goto out_unlock;
  
 diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
+index 4e5c646..0e0c4c2 100644
 --- a/kernel/host/patch_text.c
 +++ b/kernel/host/patch_text.c
 @@ -21,6 +21,10 @@
@@ -342,7 +454,7 @@ diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
  #include "host/runtime.h"
  
  static struct mm_struct *yz_init_mm;
-@@ -45,6 +49,9 @@
+@@ -45,6 +49,9 @@ static int yz_patch_resolve_symbols(void)
  		yz_copy_to_kernel_nofault =
  			(void *)yz_lookup_callable_quiet(
  				"copy_to_kernel_nofault");
@@ -353,9 +465,10 @@ diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
  	if (!yz_dcache_clean_inval_poc)
  		yz_dcache_clean_inval_poc =
 diff --git a/kernel/host/policy.c b/kernel/host/policy.c
+index 1a7bec7..a0f1b9b 100644
 --- a/kernel/host/policy.c
 +++ b/kernel/host/policy.c
-@@ -1255,6 +1255,14 @@
+@@ -1255,6 +1255,14 @@ int yz_host_policy_init(void)
  	yz_selinux_status_update_policyload =
  		(void *)yz_lookup_callable_quiet(
  			"selinux_status_update_policyload");
@@ -371,9 +484,10 @@ diff --git a/kernel/host/policy.c b/kernel/host/policy.c
  		pr_warn("yukizygisk: KernelSU-style SELinux policy backend unavailable\n");
  		return 0;
 diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
+index b55aa0f..26263ba 100644
 --- a/kernel/host/runtime.c
 +++ b/kernel/host/runtime.c
-@@ -58,9 +58,15 @@
+@@ -58,10 +58,21 @@ static typeof(&path_put) yz_path_put_fn;
  #if !YZ_USE_LEGACY_CLOSE_FD
  static typeof(&close_fd) yz_close_fd_fn;
  #endif
@@ -386,10 +500,16 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  				  struct callback_head *twork,
  				  enum task_work_notify_mode mode);
 +#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
  static typeof(&copy_from_kernel_nofault) yz_copy_from_kernel_nofault_fn;
++#else
++static long (*yz_copy_from_kernel_nofault_fn)(void *dst, const void *src,
++					      size_t size);
++#endif
  static typeof(&get_task_exe_file) yz_get_task_exe_file_fn;
  static typeof(&kallsyms_lookup_size_offset)
-@@ -124,6 +130,7 @@
+ 	yz_kallsyms_lookup_size_offset_fn;
+@@ -124,6 +135,7 @@ static int yz_find_kernel_symbol_exact_cb(void *data, unsigned long addr)
  	return 1;
  }
  
@@ -397,7 +517,7 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  static unsigned long yz_lookup_via_kprobe(const char *name)
  {
  	struct kprobe kp = { .symbol_name = name };
-@@ -135,6 +142,7 @@
+@@ -135,6 +147,7 @@ static unsigned long yz_lookup_via_kprobe(const char *name)
  	unregister_kprobe(&kp);
  	return yz_valid_kernel_addr(addr) ? addr : 0;
  }
@@ -405,7 +525,19 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  
  static YZ_INDIRECT_CALL unsigned long
  yz_find_kernel_symbol_exact(const char *name)
-@@ -291,8 +299,15 @@
+@@ -151,7 +164,11 @@ yz_find_kernel_symbol_exact(const char *name)
+ 	}
+ 	if (yz_kallsyms_lookup_name)
+ 		return yz_kallsyms_lookup_name(name);
++#if defined(CONFIG_KPROBES)
+ 	return yz_lookup_via_kprobe(name);
++#else
++	return 0;
++#endif
+ }
+ 
+ static bool yz_symbol_has_suffix(const char *name, size_t name_len,
+@@ -291,8 +308,15 @@ YZ_INDIRECT_CALL unsigned long yz_lookup_callable_quiet(const char *name)
  
  static int yz_init_symbol_resolver(void)
  {
@@ -422,7 +554,7 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  	if (!addr) {
  		pr_err("yukizygisk: failed to bootstrap kallsyms_lookup_name\n");
  		return -ENOENT;
-@@ -314,6 +329,9 @@
+@@ -314,6 +338,9 @@ yz_kernel_read_nofault(void *dst, unsigned long src, size_t size)
  		yz_copy_from_kernel_nofault_fn =
  			(void *)yz_lookup_callable_quiet(
  				"copy_from_kernel_nofault");
@@ -432,7 +564,7 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  
  	return yz_copy_from_kernel_nofault_fn &&
  	       yz_copy_from_kernel_nofault_fn(dst, (const void *)src, size) == 0;
-@@ -439,13 +457,23 @@
+@@ -439,13 +466,23 @@ noinline struct file *yz_get_current_exe_file(void)
  #endif
  }
  
@@ -457,9 +589,10 @@ diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
  
  static int yz_resolve_runtime_symbols(void)
 diff --git a/kernel/host/runtime.h b/kernel/host/runtime.h
+index 397059f..444cc86 100644
 --- a/kernel/host/runtime.h
 +++ b/kernel/host/runtime.h
-@@ -73,8 +73,13 @@
+@@ -73,8 +73,13 @@ unsigned long yz_lookup_callable_quiet(const char *name);
  bool yz_lookup_size_offset(unsigned long addr, unsigned long *symbolsize,
  			   unsigned long *offset);
  bool yz_kernel_read_nofault(void *dst, unsigned long src, size_t size);
