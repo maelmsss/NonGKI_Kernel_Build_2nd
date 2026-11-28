@@ -448,16 +448,15 @@ jobs:
           
       - name: Hide fsck_untrusted sys_admin
         shell: python
-        working-directory: ${{ github.workspace }}/device_kernel
         run: |
           import os
           target = None
           for root, dirs, files in os.walk("."):
-              if "selinux_hide.c" in files and "feature" in root:
-                  target = os.path.join(root, "selinux_hide.c")
+              if "selinux_hide_auto.c" in files and "feature" in root:
+                  target = os.path.join(root, "selinux_hide_auto.c")
                   break
           if not target:
-              raise SystemExit("selinux_hide.c not found")
+              raise SystemExit("selinux_hide_auto.c not found")
           with open(target, encoding="utf-8") as f:
               content = f.read()
           anchor = "    avd.seqno = 1;\n"
@@ -474,7 +473,7 @@ jobs:
           content = content.replace(anchor, anchor + extra, 1)
           with open(target, "w", encoding="utf-8") as f:
               f.write(content)
-          print("fsck_untrusted sys_admin bit cleared")
+          print("fsck_untrusted sys_admin bit cleared in", target)
           
       - name: 🚀 Build Process
         uses: ./.github/workflows/build-process
