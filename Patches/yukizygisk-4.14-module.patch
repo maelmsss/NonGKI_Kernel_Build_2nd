@@ -44,10 +44,10 @@ index 30a78b2..eef9c26 100644
  ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h; echo $$?),0)
 diff --git a/kernel/compat_k414.h b/kernel/compat_k414.h
 new file mode 100644
-index 0000000..56ae477
+index 0000000..313315d
 --- /dev/null
 +++ b/kernel/compat_k414.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,100 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef YZ_COMPAT_K414_H
 +#define YZ_COMPAT_K414_H
@@ -56,6 +56,10 @@ index 0000000..56ae477
 +#include <linux/version.h>
 +#include <linux/pid.h>
 +#include <linux/sched.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0)
++typedef unsigned int __poll_t;
++#endif
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
 +#define PIDTYPE_TGID ((enum pid_type)PIDTYPE_MAX)
@@ -85,6 +89,11 @@ index 0000000..56ae477
 +#define get_pid_task(pid, type) yz414_get_pid_task(pid, type)
 +#endif
 +
++/* 4.14 printk.h uses DEFINE_RATELIMIT_STATE without including this.
++ * Force-including pid.h above pulls printk.h in first, so the macro
++ * must exist before any pr_*_ratelimited() in a translation unit.
++ */
++#include <linux/ratelimit.h>
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 5, 0)
 +#include <linux/file.h>
@@ -259,6 +268,53 @@ index f9c1a00..039ccf8 100644
  #define u64 viola_mono_u64
 +#undef current
  #include "../../shared/viola/vendor/monocypher.c"
+diff --git a/kernel/feature/endpoint.c b/kernel/feature/endpoint.c
+index 09e4584..432e8ab 100644
+--- a/kernel/feature/endpoint.c
++++ b/kernel/feature/endpoint.c
+@@ -239,7 +239,18 @@ int yz_endpoint_register(void __user *arg)
+ 	    socket->sk->sk_family != AF_UNIX ||
+ 	    READ_ONCE(socket->sk->sk_state) != TCP_LISTEN)
+ 		goto out;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++	{
++		int addrlen = sizeof(address);
++
++		if (kernel_getsockname(socket, (struct sockaddr *)&address,
++				       &addrlen))
++			goto out;
++		length = addrlen;
++	}
++#else
+ 	length = kernel_getsockname(socket, (struct sockaddr *)&address);
++#endif
+ 	if (length != offsetof(struct sockaddr_un, sun_path) + 1 +
+ 			  YZ_ENDPOINT_NAME_LENGTH ||
+ 	    address.sun_path[0])
+@@ -314,7 +325,11 @@ static void yz_endpoint_free(void)
+ 			kunmap(slot->page);
+ 		/* Keep optional page-pinner calls inside the kernel. */
+ 		if (slot->page)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0)
+ 			release_pages(&slot->page, 1);
++#else
++			release_pages(&slot->page, 1, false);
++#endif
+ 		if (slot->file)
+ 			fput(slot->file);
+ 		memset(slot, 0, sizeof(*slot));
+diff --git a/kernel/feature/exit_history.c b/kernel/feature/exit_history.c
+index 1924f8c..d30c9ca 100644
+--- a/kernel/feature/exit_history.c
++++ b/kernel/feature/exit_history.c
+@@ -16,6 +16,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/poll.h>
++#include <linux/eventpoll.h>
+ #include <linux/random.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
 diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
 index ec925d4..ad9dcb6 100644
 --- a/kernel/feature/lifecycle.c
@@ -304,7 +360,7 @@ index ec925d4..ad9dcb6 100644
  		return;
  	yz_lifecycle_unregister_tracepoint(&yz_lifecycle_trace_sys_exit_tp,
 diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
-index 24a98b2..143bbdf 100644
+index 24a98b2..7d5b5d3 100644
 --- a/kernel/host/lsm.c
 +++ b/kernel/host/lsm.c
 @@ -126,7 +126,7 @@ static int yz_lsm_hook_apply(struct yz_host_lsm_hook *hook)
@@ -312,10 +368,19 @@ index 24a98b2..143bbdf 100644
  	void *selected_origin = NULL;
  	size_t i;
 -#else
-+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
  	unsigned long heads_addr;
  	struct hlist_head *head;
  	struct security_hook_list *selected_entry = NULL;
+@@ -312,7 +312,7 @@ static int yz_lsm_hook_apply(struct yz_host_lsm_hook *hook)
+ 	pr_info("yukizygisk: lsm_hook patched %s slot %px from %px to %px\n",
+ 		hook->head_name ?: "unknown", selected_slot, selected_origin,
+ 		hook->replacement);
+-#else
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
+ 	heads_addr = yz_lookup_name("security_hook_heads");
+ 	if (!heads_addr) {
+ 		pr_err("yukizygisk: lsm_hook failed to resolve security_hook_heads\n");
 @@ -419,6 +419,122 @@ static int yz_lsm_hook_apply(struct yz_host_lsm_hook *hook)
  	pr_info("yukizygisk: lsm_hook patched %s slot %px from %px to %px\n",
  		hook->head_name ?: "unknown", selected_slot, selected_origin,
@@ -454,10 +519,10 @@ index 8374666..9ed026c 100644
  #include "host/host.h"
  #include "core/auth.h"
 diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
-index 4e5c646..0e0c4c2 100644
+index 4e5c646..7803106 100644
 --- a/kernel/host/patch_text.c
 +++ b/kernel/host/patch_text.c
-@@ -21,6 +21,10 @@
+@@ -21,17 +21,29 @@
  #include <asm/fixmap.h>
  
  #include "host/patch_text.h"
@@ -468,7 +533,26 @@ index 4e5c646..0e0c4c2 100644
  #include "host/runtime.h"
  
  static struct mm_struct *yz_init_mm;
-@@ -45,6 +49,9 @@ static int yz_patch_resolve_symbols(void)
+ static typeof(&__set_fixmap) yz_set_fixmap;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+ static typeof(&copy_to_kernel_nofault) yz_copy_to_kernel_nofault;
++#else
++static long (*yz_copy_to_kernel_nofault)(void *dst, const void *src, size_t size);
++#endif
+ #ifdef KSU_HAS_NEW_DCACHE_FLUSH
+ static typeof(&dcache_clean_inval_poc) yz_dcache_clean_inval_poc;
+ static typeof(&caches_clean_inval_pou) yz_caches_clean_inval_pou;
+ #else
+ static typeof(&__flush_dcache_area) yz_flush_dcache_area;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+ static typeof(&__flush_icache_range) yz_flush_icache_range;
++#else
++static typeof(&flush_icache_range) yz_flush_icache_range;
++#endif
+ #endif
+ 
+ static int yz_patch_resolve_symbols(void)
+@@ -45,6 +57,9 @@ static int yz_patch_resolve_symbols(void)
  		yz_copy_to_kernel_nofault =
  			(void *)yz_lookup_callable_quiet(
  				"copy_to_kernel_nofault");
@@ -478,11 +562,176 @@ index 4e5c646..0e0c4c2 100644
  #ifdef KSU_HAS_NEW_DCACHE_FLUSH
  	if (!yz_dcache_clean_inval_poc)
  		yz_dcache_clean_inval_poc =
+@@ -64,7 +79,11 @@ static int yz_patch_resolve_symbols(void)
+ 	if (!yz_flush_icache_range)
+ 		yz_flush_icache_range =
+ 			(void *)yz_lookup_callable_quiet(
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+ 				"__flush_icache_range");
++#else
++				"flush_icache_range");
++#endif
+ 	if (!yz_init_mm || !yz_set_fixmap || !yz_copy_to_kernel_nofault ||
+ 	    !yz_flush_dcache_area || !yz_flush_icache_range)
+ #endif
 diff --git a/kernel/host/policy.c b/kernel/host/policy.c
-index 1a7bec7..a0f1b9b 100644
+index 1a7bec7..7f89510 100644
 --- a/kernel/host/policy.c
 +++ b/kernel/host/policy.c
-@@ -1255,6 +1255,14 @@ int yz_host_policy_init(void)
+@@ -9,6 +9,152 @@
+  * Author: KernelSU contributors and Rouyashiki Developers
+  */
+ 
++#include <linux/cred.h>
++#include <linux/err.h>
++#include <linux/file.h>
++#include <linux/printk.h>
++#include <linux/version.h>
++
++#include "host/policy.h"
++#include "host/policy_base.h"
++#include "feature/fixed_policy.h"
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/*
++ * 4.14 policydb is flex_array + a selinux_state without policy/policy_mutex.
++ * The 5.10 editor would not compile, and a wrong port can corrupt policy.
++ * file/execmem allow entry points stay in policy_temp.c. The base they call
++ * is unavailable here, so those calls fail closed instead of editing policy.
++ */
++int yz_host_policy_init(void)
++{
++	pr_info("yukizygisk: live SELinux editor disabled on this kernel\n");
++	return 0;
++}
++void yz_host_policy_exit(void) {}
++void yz_host_policy_select_temporary(void) {}
++bool yz_host_policy_cred_has_type(const struct cred *cred, const char *type_name)
++{
++	(void)cred;
++	(void)type_name;
++	return false;
++}
++int yz_host_policy_prepare_runtime_current(void)
++{
++	return 0;
++}
++int yz_fixed_policy_live_error(const struct cred *cred,
++			       struct yz_fixed_policy_status *detail)
++{
++	(void)cred;
++	(void)detail;
++	return 0;
++}
++int yz_fixed_policy_validate(const struct yz_fixed_policy_config *config)
++{
++	(void)config;
++	return 0;
++}
++int yz_fixed_policy_verify(const struct yz_fixed_policy_config *config,
++			   const struct cred *cred,
++			   struct yz_fixed_policy_status *detail)
++{
++	(void)config;
++	(void)cred;
++	(void)detail;
++	return 0;
++}
++int yz_fixed_policy_check(struct file *file, const struct cred *cred,
++			  bool receive_only)
++{
++	(void)file;
++	(void)cred;
++	(void)receive_only;
++	return 0;
++}
++int yz_fixed_policy_check_execmem(const struct cred *cred)
++{
++	(void)cred;
++	return 0;
++}
++int yz_fixed_policy_label(struct file *file, const struct cred *receiver)
++{
++	(void)file;
++	(void)receiver;
++	return 0;
++}
++
++int yz_policy_base_lock(void)
++{
++	return -EOPNOTSUPP;
++}
++void yz_policy_base_unlock(void) {}
++int yz_policy_base_get_file_load_keys(
++	struct file *file, const struct cred *cred, bool include_dir,
++	enum yz_policy_tmpfs_access tmpfs_access,
++	struct yz_policy_file_load_keys *keys, char *src_name,
++	size_t src_name_size, char *tgt_name, size_t tgt_name_size)
++{
++	(void)file;
++	(void)cred;
++	(void)include_dir;
++	(void)tmpfs_access;
++	(void)keys;
++	(void)src_name;
++	(void)src_name_size;
++	(void)tgt_name;
++	(void)tgt_name_size;
++	return -EOPNOTSUPP;
++}
++int yz_policy_base_get_execmem_key(const struct cred *cred,
++				   struct yz_policy_key *key, u32 *required_av,
++				   char *src_name, size_t src_name_size)
++{
++	(void)cred;
++	(void)key;
++	(void)required_av;
++	(void)src_name;
++	(void)src_name_size;
++	return -EOPNOTSUPP;
++}
++u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *key)
++{
++	(void)key;
++	return 0;
++}
++int yz_policy_base_commit_allow_locked(
++	const struct yz_policy_key *file_key, u32 file_av,
++	const struct yz_policy_key *dir_key, u32 dir_av,
++	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
++	const struct yz_policy_key *process_key, u32 process_av)
++{
++	(void)file_key;
++	(void)file_av;
++	(void)dir_key;
++	(void)dir_av;
++	(void)tmpfs_key;
++	(void)tmpfs_av;
++	(void)process_key;
++	(void)process_av;
++	return -EOPNOTSUPP;
++}
++int yz_policy_base_commit_restore_locked(
++	const struct yz_policy_key *file_key, u32 file_av,
++	const struct yz_policy_key *dir_key, u32 dir_av,
++	const struct yz_policy_key *tmpfs_key, u32 tmpfs_av,
++	const struct yz_policy_key *process_key, u32 process_av)
++{
++	(void)file_key;
++	(void)file_av;
++	(void)dir_key;
++	(void)dir_av;
++	(void)tmpfs_key;
++	(void)tmpfs_av;
++	(void)process_key;
++	(void)process_av;
++	return -EOPNOTSUPP;
++}
++#else
+ #include <linux/err.h>
+ #include <linux/file.h>
+ #include <linux/fs.h>
+@@ -1255,6 +1401,14 @@ int yz_host_policy_init(void)
  	yz_selinux_status_update_policyload =
  		(void *)yz_lookup_callable_quiet(
  			"selinux_status_update_policyload");
@@ -497,6 +746,11 @@ index 1a7bec7..a0f1b9b 100644
  	if (!yz_policy_base_ready()) {
  		pr_warn("yukizygisk: KernelSU-style SELinux policy backend unavailable\n");
  		return 0;
+@@ -1605,3 +1759,4 @@ unlock:
+ }
+ 
+ #include "feature/policy/access.h"
++#endif /* >= 5.10 policy editor */
 diff --git a/kernel/host/runtime.c b/kernel/host/runtime.c
 index b55aa0f..26263ba 100644
 --- a/kernel/host/runtime.c
