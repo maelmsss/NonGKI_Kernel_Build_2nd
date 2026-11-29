@@ -5447,7 +5447,7 @@ index b5bfcdc..8af2521 100644
  #if defined(CONFIG_SEC_DEBUG)
  #include <linux/sec_debug.h>
  #endif
-@@ -646,8 +649,37 @@ static int s_show(struct seq_file *m, void *p)
+@@ -646,8 +649,39 @@ static int s_show(struct seq_file *m, void *p)
  		seq_printf(m, "%pK %c %s\t[%s]\n", (void *)iter->value,
  			   type, iter->name, iter->module_name);
  	} else
