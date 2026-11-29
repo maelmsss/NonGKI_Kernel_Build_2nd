@@ -156,7 +156,7 @@ python3 "$YZ/tools/viola.py" sign \
 	--verifier "$YZ/build/out/viola-host" --homedir "$GNUPGHOME"
 python3 "$YZ/tools/module_checksums.py" "$PKG"
 
-ZIP="$GITHUB_WORKSPACE/YukiZygisk-d2s.zip"
+ZIP="$GITHUB_WORKSPACE/YukiZygisk.zip"
 rm -f "$ZIP"
 find "$PKG" -type f -exec touch -t 198001010000 {} +
 (
