@@ -2911,7 +2911,7 @@ index 0000000..0000001
 +/*
 + * Returns true when this uid may see sus paths.
 + * No published bitmap: nobody is exempt, so the existing hide rules stay.
-+ * Bitmap set: listed app ids, and isolated ids (>= 90000), may see them.
++ * Bitmap set: only listed app ids may see them. Isolated ids (>= 90000) never may.
 + */
 +bool susfs_is_uid_allowed_for_sus_path(uid_t uid) {
 +	struct susfs_sus_path_uid_filter_bitmap *bitmap;
@@ -2925,7 +2925,7 @@ index 0000000..0000001
 +
 +	if (uid >= 90000) {
 +		rcu_read_unlock();
-+		return true;
++		return false;
 +	}
 +
 +	if (uid < SUSFS_UID_FILTER_MIN_UID ||
