@@ -138,9 +138,8 @@ cp "$YZ/build/out/libzygisk32.so" "$PKG/lib/libzygisk.so"
 cp "$YZ/build/out/libyloader32.so" "$PKG/lib/libyloader.so"
 cp "$YZ/build/out/libyukizncore32.so" "$PKG/lib/libyukizncore.so"
 find "$PKG" -type f \( -iname 'license*' -o -iname 'notice*' -o -iname 'copying*' \) -delete
-sed -i 's/^version=.*/version=d2s-4.14-10001-dev/' "$PKG/module.prop"
 sed -i 's/^versionCode=.*/versionCode=10001/' "$PKG/module.prop"
-sed -i 's/^name=.*/name=YukiZygisk (d2s 4.14)/' "$PKG/module.prop"
+sed -i 's/^name=.*/name=YukiZygisk/' "$PKG/module.prop"
 chmod 0755 "$PKG/bin/viola" "$PKG/bin/zygiskd64" "$PKG/bin/zygiskd32" "$PKG/bin/yzctl" \
 	"$PKG/post-fs-data.sh" "$PKG/late-load.sh" "$PKG/boot-completed.sh" \
 	"$PKG/customize.sh" "$PKG/action.sh"
