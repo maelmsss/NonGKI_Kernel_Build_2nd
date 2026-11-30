@@ -571,34 +571,29 @@ index d772fe4..b1170b4 100644
  	spin_lock(&mnt_id_lock);
  	ida_remove(&mnt_id_ida, id);
  	if (mnt_id_start > id)
-@@ -136,12 +154,30 @@ static int mnt_alloc_group_id(struct mount *mnt)
+@@ -136,12 +154,25 @@ static int mnt_alloc_group_id(struct mount *mnt)
  {
  	int res;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 +	if (susfs_is_current_ksu_domain()) {
-+		if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-+			return -ENOMEM;
-+		res = ida_get_new_above(&mnt_group_ida,
-+					DEFAULT_KSU_MNT_GROUP_ID,
-+					&mnt->mnt_group_id);
-+		goto bypass_orig_flow;
++		do {
++			if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
++				return -ENOMEM;
++			res = ida_get_new_above(&mnt_group_ida,
++						DEFAULT_KSU_MNT_GROUP_ID,
++						&mnt->mnt_group_id);
++		} while (res == -EAGAIN);
++		/* Do not move mnt_group_start into the KSU id range. */
++		return res;
 +	}
-+
-+	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-+		return -ENOMEM;
-+	res = ida_get_new_above(&mnt_group_ida,
-+				mnt_group_start,
-+				&mnt->mnt_group_id);
-+bypass_orig_flow:
-+#else
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
  	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
  		return -ENOMEM;
  
  	res = ida_get_new_above(&mnt_group_ida,
  				mnt_group_start,
  				&mnt->mnt_group_id);
-+#endif
  	if (!res)
  		mnt_group_start = mnt->mnt_group_id + 1;
  
@@ -610,7 +605,7 @@ index d772fe4..b1170b4 100644
  	ida_remove(&mnt_group_ida, id);
  	if (mnt_group_start > id)
  		mnt_group_start = id;
-@@ -201,6 +238,116 @@ static void drop_mountpoint(struct fs_pin *p)
+@@ -201,6 +238,129 @@ static void drop_mountpoint(struct fs_pin *p)
  	mntput(&m->mnt);
  }
  
@@ -665,6 +660,21 @@ index d772fe4..b1170b4 100644
 +	kmem_cache_free(mnt_cache, mnt);
 +	return NULL;
 +}
++/* Same lock as mnt_alloc_id(). ida_simple_get() uses a different lock. */
++static int susfs_mnt_alloc_ksu_id(struct mount *mnt)
++{
++	int res;
++
++retry:
++	if (!ida_pre_get(&mnt_id_ida, GFP_KERNEL))
++		return -ENOMEM;
++	spin_lock(&mnt_id_lock);
++	res = ida_get_new_above(&mnt_id_ida, DEFAULT_KSU_MNT_ID, &mnt->mnt_id);
++	spin_unlock(&mnt_id_lock);
++	if (res == -EAGAIN)
++		goto retry;
++	return res;
++}
 +/* A copy of alloc_vfsmnt() but allocates the fake mnt_id for mount
 + * that is mounted or single cloned by ksu process
 + */
@@ -674,11 +684,9 @@ index d772fe4..b1170b4 100644
 +	int res;
 +
 +	if (mnt) {
-+		res = ida_simple_get(&mnt_id_ida, DEFAULT_KSU_MNT_ID, 0, GFP_KERNEL);
-+		if (res < 0)
++		res = susfs_mnt_alloc_ksu_id(mnt);
++		if (res)
 +			goto out_free_cache;
-+
-+		mnt->mnt_id = res;
 +
 +		if (name) {
 +			mnt->mnt_devname = kstrdup_const(name,
@@ -1249,18 +1257,35 @@ index 1347939..5c594b9 100644
  	}
  
  	start = vma->vm_start;
-@@ -831,6 +869,11 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
+@@ -831,6 +869,20 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
  		mss = &mss_stack;
  	}
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
-+		return 0;
++	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
++		if (!rollup_mode) {
++			m_cache_vma(m, vma);
++			return 0;
++		}
++		if (!last_vma) {
++			m_cache_vma(m, vma);
++			return SEQ_SKIP;
++		}
++		goto skip_sus_map_walk;
++	}
 +#endif
 +
  	smaps_walk.private = mss;
  
  #ifdef CONFIG_SHMEM
+@@ -873,4 +911,7 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
+ 	/* mmap_sem is held in m_start */
+ 	walk_page_vma(vma, &smaps_walk);
+ 
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++skip_sus_map_walk:
++#endif
+ 	if (!rollup_mode) {
 @@ -892,7 +935,6 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
  			   vma_kernel_pagesize(vma) >> 10,
  			   vma_mmu_pagesize(vma) >> 10);
@@ -2124,21 +2149,32 @@ index e6019ed..f298278 100644
  /* @fs.sec -- 89e449513e5bea6196d9aaf62a6936ae -- */
  void (*ufs_debug_func)(void *) = NULL;
  
-@@ -972,6 +980,22 @@ int get_anon_bdev(dev_t *p)
+@@ -972,6 +980,33 @@ int get_anon_bdev(dev_t *p)
  	int dev;
  	int error;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 +	if (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {
 +		if (susfs_is_current_ksu_domain()) {
-+			dev = ida_simple_get(&unnamed_dev_ida, DEFAULT_KSU_MNT_MINOR_DEV,
-+					     (1 << MINORBITS), GFP_ATOMIC);
-+			if (dev == -ENOSPC)
-+				dev = -EMFILE;
-+			if (dev < 0)
-+				return dev;
++retry_susfs:
++			if (ida_pre_get(&unnamed_dev_ida, GFP_ATOMIC) == 0)
++				return -ENOMEM;
++			spin_lock(&unnamed_dev_lock);
++			error = ida_get_new_above(&unnamed_dev_ida,
++						  DEFAULT_KSU_MNT_MINOR_DEV, &dev);
++			spin_unlock(&unnamed_dev_lock);
++			if (error == -EAGAIN)
++				goto retry_susfs;
++			else if (error)
++				return -EAGAIN;
 +
-+			*p = MKDEV(0, dev);
++			if (dev >= (1 << MINORBITS)) {
++				spin_lock(&unnamed_dev_lock);
++				ida_remove(&unnamed_dev_ida, dev);
++				spin_unlock(&unnamed_dev_lock);
++				return -EMFILE;
++			}
++			*p = MKDEV(0, dev & MINORMASK);
 +			return 0;
 +		}
 +	}
@@ -2152,7 +2188,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,2787 @@
+@@ -0,0 +1,2792 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -4286,11 +4322,16 @@ index 0000000..0000001
 +	return 0;
 +}
 +
++static void m_free(struct fsnotify_mark *m);
++
 +static const struct fsnotify_ops fsnotify_ops = {
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
 +	.handle_inode_event = susfs_handle_sdcard_inode_event,
 +#else
 +	.handle_event = susfs_handle_sdcard_inode_event,
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
++	.free_mark = m_free,
 +#endif
 +};
 +
@@ -5365,7 +5406,7 @@ index 0000000..0000001
 +#define susfs_fname_arg(f) ((f)->name)
 +#else
 +typedef const unsigned char *susfs_fname_t;
-+#define susfs_fname_len(f) (strlen(f))
++#define susfs_fname_len(f) (strlen((const char *)(f)))
 +#define susfs_fname_arg(f) (f)
 +#endif
 +
@@ -5626,7 +5667,7 @@ index 1b8f957..872fc13 100644
  
  /**
   * avc_dump_query - Display a SID pair and a class in human-readable form.
-@@ -187,6 +192,19 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
+@@ -187,6 +192,21 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
  	}
  
  	rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
@@ -5636,8 +5677,10 @@ index 1b8f957..872fc13 100644
 +		if (unlikely(tsid == susfs_ksu_sid)) {
 +			if (rc)
 +				audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
-+			else
++			else {
++				kfree(scontext);
 +				audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
++			}
 +			goto bypass_orig_flow;
 +		}
 +	}
