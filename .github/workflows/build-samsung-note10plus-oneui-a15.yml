@@ -504,8 +504,8 @@ jobs:
           CMDLINE='loop.max_part=7'
           HASHTYPE=sha1
           HEADER_VERSION=1
-          OS_PATCH_LEVEL=2025-08
-          OS_VERSION=16.0.0
+          OS_PATCH_LEVEL=2026-08
+          OS_VERSION=17.0.0
           PAGESIZE=2048
           RAMDISK=build/out/d2s/ramdisk.cpio.gz
           OUTPUT_FILE=build/out/d2s/boot.img
