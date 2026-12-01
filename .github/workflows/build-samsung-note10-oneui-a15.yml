@@ -467,6 +467,36 @@ jobs:
           PY
           sed -i 's/#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)/#if defined(UDP_SEGMENT)/' \
             /tmp/vpnhide_next_backend/kpatch/security/vpnhide/hook_socket.c
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path("/tmp/vpnhide_next_backend/kpatch/security/vpnhide/hook_socket.c")
+          t = p.read_text()
+          reps = []
+          reps.append((
+          "\t\t\tbreak;\n\t\t}\n\t\t}\n\t}\n\n\treturn 0;\n}\nEXPORT_SYMBOL_GPL(vpnhide_setsockopt_sock);\n",
+          """\t\t\tbreak;\n\t\t}\n\t\t}\n\t}\n\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint val = 0;\n\n\t\tif (optlen < sizeof(val))\n\t\t\treturn 0;\n\t\tif (VPNHIDE_COPY_FROM_SOCKPTR(&val, optval, sizeof(val)))\n\t\t\treturn -EFAULT;\n\t\tif (val >= IP_PMTUDISC_DO && val <= IP_PMTUDISC_INTERFACE) {\n\t\t\tlock_sock(sock->sk);\n\t\t\tinet_sk(sock->sk)->pmtudisc = IP_PMTUDISC_DONT;\n\t\t\tif (sock->sk->sk_family == AF_INET6) {\n\t\t\t\tstruct ipv6_pinfo *np = inet6_sk(sock->sk);\n\n\t\t\t\tif (np)\n\t\t\t\t\tnp->pmtudisc = IPV6_PMTUDISC_DONT;\n\t\t\t}\n\t\t\trelease_sock(sock->sk);\n\t\t\trecord_kmod_intercept(uid, HOOK_SETSOCKOPT);\n\t\t\treturn 1;\n\t\t}\n\t}\n\n\treturn 0;\n}\nEXPORT_SYMBOL_GPL(vpnhide_setsockopt_sock);\n"""
+          ))
+          reps.append((
+          "\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (level == SOL_SOCKET) {\n",
+          """\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint cur = 0, reported = IP_PMTUDISC_DO;\n\n\t\tif (len >= (int)sizeof(cur) &&\n\t\t    !copy_from_user(&cur, optval, sizeof(cur)) &&\n\t\t    cur == IP_PMTUDISC_DONT &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\n\tif (level == SOL_SOCKET) {\n"""
+          ))
+          reps.append((
+          "\t\tmtu = sk->sk_family == AF_INET6 ? sip.ipv6_mtu : sip.ipv4_mtu;\n\t\tif (!mtu || len <= 0 ||\n\t\t    (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))\n\t\t\treturn;\n",
+          "\t\tmtu = sk->sk_family == AF_INET6 ? sip.ipv6_mtu : sip.ipv4_mtu;\n\t\tif (!mtu)\n\t\t\tmtu = 1500;\n\t\tif (len <= 0 ||\n\t\t    (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))\n\t\t\treturn;\n"
+          ))
+          reps.append((
+          "\t\t\tstruct tcp_sock *tp = tcp_sk(sk);\n\t\t\tstruct inet_connection_sock *icsk = inet_csk(sk);\n\t\t\tmss = tcp_bound_to_half_wnd(tp, tcp_mtu_to_mss(sk, mtu));\n\t\t\tif (icsk->icsk_mtup.enabled)\n\t\t\t\tmss = min(mss, tcp_mtu_to_mss(sk, icsk->icsk_mtup.search_low));\n",
+          "\t\t\tstruct tcp_sock *tp = tcp_sk(sk);\n\t\t\tmss = tcp_bound_to_half_wnd(tp, tcp_mtu_to_mss(sk, mtu));\n"
+          ))
+          for i, (old, new) in enumerate(reps):
+              n = t.count(old)
+              if n != 1:
+                  sys.exit(f"vpnhide mtu fix: pattern {i} count {n}")
+              t = t.replace(old, new, 1)
+          p.write_text(t)
+          print("vpnhide mtu fix applied")
+          PY
           bash /tmp/vpnhide_next_backend/kpatch/scripts/apply.sh "$GITHUB_WORKSPACE/device_kernel" upstream-4.14
           grep -q '^CONFIG_VPNHIDE=y' arch/arm64/configs/exynos9820_defconfig \
             || echo 'CONFIG_VPNHIDE=y' >> arch/arm64/configs/exynos9820_defconfig
