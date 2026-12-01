@@ -275,10 +275,11 @@ diff --git a/kernel/core/module_sysfs.c b/kernel/core/module_sysfs.c
 index 0f4cd63..1a37c9a 100644
 --- a/kernel/core/module_sysfs.c
 +++ b/kernel/core/module_sysfs.c
-@@ -41,6 +41,18 @@ static void yz_module_param_attrs_remove(struct module *mod)
+@@ -88,6 +88,20 @@
+ 	mod->notes_attrs = NULL;
  }
  
- #ifdef CONFIG_KALLSYMS
++#if defined(YZ_MODULE_SECT_NSECTIONS)
 +struct yz_module_sect_attr {
 +	struct module_attribute mattr;
 +	char *name;
@@ -290,48 +291,53 @@ index 0f4cd63..1a37c9a 100644
 +	unsigned int nsections;
 +	struct yz_module_sect_attr attrs[0];
 +};
++#endif
 +
- static void yz_module_notes_attrs_remove(struct module *mod)
+ static void yz_module_sect_attrs_detach(struct module *mod)
  {
- #ifdef YZ_MODULE_NOTES_USE_GROUP
-@@ -69,18 +81,29 @@ static void yz_module_notes_attrs_remove(struct module *mod)
+ 	struct attribute_group *grp = (void *)mod->sect_attrs;
+@@ -104,22 +118,34 @@
  
- static void yz_module_sect_attrs_remove(struct module *mod)
+ static void yz_module_sect_attrs_free(struct module *mod)
  {
--	struct attribute_group *grp = (void *)mod->sect_attrs;
-+	struct yz_module_sect_attrs *attrs = (void *)mod->sect_attrs;
+-	struct attribute_group *grp;
  	unsigned int i;
  
--	if (!grp)
-+	if (!attrs)
+ 	if (!yz_sect_attrs_detached)
  		return;
--	sysfs_remove_group(&mod->mkobj.kobj, grp);
--	for (i = 0; grp->bin_attrs[i]; i++)
--		kfree(grp->bin_attrs[i]->attr.name);
--#ifdef YZ_MODULE_SECT_SEPARATE_BIN_ATTRS
--	kfree(grp->bin_attrs);
-+	sysfs_remove_group(&mod->mkobj.kobj, &attrs->grp);
+ 	yz_sect_attrs_detached = false;
+-	grp = (void *)mod->sect_attrs;
+-	if (!grp)
++	if (!mod->sect_attrs)
+ 		return;
+-	if (grp->bin_attrs) {
+-		for (i = 0; grp->bin_attrs[i]; i++)
+-			kfree(grp->bin_attrs[i]->attr.name);
 +#if defined(YZ_MODULE_SECT_NSECTIONS)
-+	/* 4.14: names live in attrs[i].name. grp.bin_attrs is NULL. */
-+	for (i = 0; i < attrs->nsections; i++)
-+		kfree(attrs->attrs[i].name);
-+#elif defined(YZ_MODULE_SECT_SEPARATE_BIN_ATTRS)
-+	if (attrs->grp.bin_attrs) {
-+		for (i = 0; attrs->grp.bin_attrs[i]; i++)
-+			kfree(attrs->grp.bin_attrs[i]->attr.name);
-+		kfree(attrs->grp.bin_attrs);
++	{
++		struct yz_module_sect_attrs *attrs = (void *)mod->sect_attrs;
++
++		/* 4.14: names live in attrs[i].name. grp.bin_attrs is NULL. */
++		for (i = 0; i < attrs->nsections; i++)
++			kfree(attrs->attrs[i].name);
 +	}
 +#else
-+	if (attrs->grp.bin_attrs) {
-+		for (i = 0; attrs->grp.bin_attrs[i]; i++)
-+			kfree(attrs->grp.bin_attrs[i]->attr.name);
-+	}
++	{
++		struct attribute_group *grp = (void *)mod->sect_attrs;
++
++		if (grp->bin_attrs) {
++			for (i = 0; grp->bin_attrs[i]; i++)
++				kfree(grp->bin_attrs[i]->attr.name);
+ #ifdef YZ_MODULE_SECT_SEPARATE_BIN_ATTRS
+-		kfree(grp->bin_attrs);
++			kfree(grp->bin_attrs);
  #endif
--	kfree(mod->sect_attrs);
-+	kfree(attrs);
++		}
+ 	}
++#endif
+ 	kfree(mod->sect_attrs);
  	mod->sect_attrs = NULL;
  }
- #endif
 diff --git a/kernel/core/viola_monocypher.c b/kernel/core/viola_monocypher.c
 index f9c1a00..039ccf8 100644
 --- a/kernel/core/viola_monocypher.c
