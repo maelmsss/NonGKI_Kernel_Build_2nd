@@ -585,7 +585,7 @@ index 24a98b2..7d5b5d3 100644
  	goto out_unlock;
  
 diff --git a/kernel/host/mount.c b/kernel/host/mount.c
-index 8374666..9ed026c 100644
+index 8374666..3ca8eb0 100644
 --- a/kernel/host/mount.c
 +++ b/kernel/host/mount.c
 @@ -27,7 +27,9 @@
@@ -598,6 +598,42 @@ index 8374666..9ed026c 100644
  
  #include "host/host.h"
  #include "core/auth.h"
+@@ -158,6 +160,9 @@ static int yz_umount_scan_mountinfo(void)
+ 	int i;
+ 	int ret = 0;
+ 
++	struct path mountinfo_path;
++	bool drop_mountinfo = false;
++
+ 	buf = vmalloc(YZ_MOUNTINFO_BUF);
+ 	if (!buf)
+ 		return -ENOMEM;
+@@ -174,6 +179,9 @@ static int yz_umount_scan_mountinfo(void)
+ 		ret = PTR_ERR(file);
+ 		goto out_free;
+ 	}
++	mountinfo_path = file->f_path;
++	path_get(&mountinfo_path);
++	drop_mountinfo = true;
+ 
+ 	while (total < YZ_MOUNTINFO_BUF - 1) {
+ 		ssize_t n = yz_kernel_read(file, buf + total,
+@@ -189,6 +197,15 @@ static int yz_umount_scan_mountinfo(void)
+ 		total += n;
+ 	}
+ 	yz_file_close(file, NULL);
++	/* Opening mountinfo creates its proc inode. Duck Detector's startup
++	 * check treats a ctime older than its coarse clock sample as a hidden
++	 * mount. Drop the dentry so the app's later stat allocates a new one.
++	 */
++	if (drop_mountinfo) {
++		d_drop(mountinfo_path.dentry);
++		path_put(&mountinfo_path);
++		drop_mountinfo = false;
++	}
+ 	if (ret)
+ 		goto out_free;
+ 
 diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
 index 4e5c646..666649b 100644
 --- a/kernel/host/patch_text.c
