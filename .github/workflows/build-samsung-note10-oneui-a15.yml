@@ -479,15 +479,7 @@ jobs:
           ))
           reps.append((
           "\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (level == SOL_SOCKET) {\n",
-          """\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint cur = 0, reported = IP_PMTUDISC_DO;\n\n\t\tif (len >= (int)sizeof(cur) &&\n\t\t    !copy_from_user(&cur, optval, sizeof(cur)) &&\n\t\t    cur == IP_PMTUDISC_DONT &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\n\tif (level == SOL_SOCKET) {\n"""
-          ))
-          reps.append((
-          "\t\tmtu = sk->sk_family == AF_INET6 ? sip.ipv6_mtu : sip.ipv4_mtu;\n\t\tif (!mtu || len <= 0 ||\n\t\t    (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))\n\t\t\treturn;\n",
-          "\t\tmtu = sk->sk_family == AF_INET6 ? sip.ipv6_mtu : sip.ipv4_mtu;\n\t\tif (!mtu)\n\t\t\tmtu = 1500;\n\t\tif (len <= 0 ||\n\t\t    (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))\n\t\t\treturn;\n"
-          ))
-          reps.append((
-          "\t\t\tstruct tcp_sock *tp = tcp_sk(sk);\n\t\t\tstruct inet_connection_sock *icsk = inet_csk(sk);\n\t\t\tmss = tcp_bound_to_half_wnd(tp, tcp_mtu_to_mss(sk, mtu));\n\t\t\tif (icsk->icsk_mtup.enabled)\n\t\t\t\tmss = min(mss, tcp_mtu_to_mss(sk, icsk->icsk_mtup.search_low));\n",
-          "\t\t\tstruct tcp_sock *tp = tcp_sk(sk);\n\t\t\tmss = tcp_bound_to_half_wnd(tp, tcp_mtu_to_mss(sk, mtu));\n"
+          """\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (level == SOL_TCP &&\n\t    (optname == TCP_MAXSEG || optname == TCP_INFO)) {\n\t\tint mss = sk->sk_family == AF_INET6 ? 1440 : 1460;\n\n\t\tif (optname == TCP_MAXSEG) {\n\t\t\tif (len >= (int)sizeof(mss) &&\n\t\t\t    !copy_to_user(optval, &mss, sizeof(mss)))\n\t\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\t\treturn;\n\t\t}\n\t\tif (len >= 20 &&\n\t\t    !copy_to_user(optval + 16, &mss, sizeof(mss)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\tif ((size_t)len > offsetof(struct tcp_info, tcpi_pmtu)) {\n\t\t\tint pmtu = 1500;\n\n\t\t\tcopy_to_user(optval + offsetof(struct tcp_info, tcpi_pmtu),\n\t\t\t\t     &pmtu, sizeof(pmtu));\n\t\t}\n\t\treturn;\n\t}\n\tif ((level == SOL_IP && optname == IP_MTU) ||\n\t    (level == SOL_IPV6 && optname == IPV6_MTU)) {\n\t\tint reported = 1500;\n\n\t\tif (len >= (int)sizeof(reported) &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint cur = 0, reported = IP_PMTUDISC_DO;\n\n\t\tif (len >= (int)sizeof(cur) &&\n\t\t    !copy_from_user(&cur, optval, sizeof(cur)) &&\n\t\t    cur == IP_PMTUDISC_DONT &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\n\tif (level == SOL_SOCKET) {\n"""
           ))
           for i, (old, new) in enumerate(reps):
               n = t.count(old)
