@@ -585,55 +585,89 @@ index 24a98b2..7d5b5d3 100644
  	goto out_unlock;
  
 diff --git a/kernel/host/mount.c b/kernel/host/mount.c
-index 8374666..3ca8eb0 100644
+index 2a439ae..58d2da2 100644
 --- a/kernel/host/mount.c
 +++ b/kernel/host/mount.c
-@@ -27,7 +27,9 @@
- #include <linux/task_work.h>
+@@ -34,8 +34,11 @@
  #include <linux/types.h>
+ #include <linux/uaccess.h>
+ #include <linux/uidgid.h>
++#include <linux/version.h>
  #include <linux/vmalloc.h>
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 2, 0)
  #include <uapi/linux/mount.h>
 +#endif
+ #include <uapi/linux/sched.h>
  
  #include "host/host.h"
- #include "core/auth.h"
-@@ -158,6 +160,9 @@ static int yz_umount_scan_mountinfo(void)
- 	int i;
- 	int ret = 0;
+@@ -60,6 +63,14 @@ static bool yz_d_drop_checked;
  
-+	struct path mountinfo_path;
-+	bool drop_mountinfo = false;
-+
- 	buf = vmalloc(YZ_MOUNTINFO_BUF);
- 	if (!buf)
- 		return -ENOMEM;
-@@ -174,6 +179,9 @@ static int yz_umount_scan_mountinfo(void)
- 		ret = PTR_ERR(file);
- 		goto out_free;
- 	}
-+	mountinfo_path = file->f_path;
-+	path_get(&mountinfo_path);
-+	drop_mountinfo = true;
- 
- 	while (total < YZ_MOUNTINFO_BUF - 1) {
- 		ssize_t n = yz_kernel_read(file, buf + total,
-@@ -189,6 +197,15 @@ static int yz_umount_scan_mountinfo(void)
- 		total += n;
- 	}
- 	yz_file_close(file, NULL);
-+	/* Opening mountinfo creates its proc inode. Duck Detector's startup
-+	 * check treats a ctime older than its coarse clock sample as a hidden
-+	 * mount. Drop the dentry so the app's later stat allocates a new one.
+ static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
++	/* 4.14 d_drop() is a static inline and has no kallsyms entry.
++	 * The lookup below would leave the proc inode in place.
 +	 */
-+	if (drop_mountinfo) {
-+		d_drop(mountinfo_path.dentry);
-+		path_put(&mountinfo_path);
-+		drop_mountinfo = false;
-+	}
- 	if (ret)
- 		goto out_free;
++	if (dentry && dentry->d_sb &&
++	    dentry->d_sb->s_magic == PROC_SUPER_MAGIC)
++		d_drop(dentry);
++#else
+ 	yz_d_drop_fn fn;
  
+ 	if (!dentry)
+@@ -72,18 +83,32 @@ static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
+ 	fn = READ_ONCE(yz_d_drop_ptr);
+ 	if (fn && dentry->d_sb && dentry->d_sb->s_magic == PROC_SUPER_MAGIC)
+ 		fn(dentry);
++#endif
+ }
+ 
+ static int yz_mount_resolve_setns(void)
+ {
+ 	if (!READ_ONCE(yz_sys_setns_ptr))
+ 		WRITE_ONCE(yz_sys_setns_ptr,
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
++			   (void *)yz_lookup_callable_quiet("sys_setns"));
++#else
+ 			   (void *)yz_lookup_callable_quiet("__arm64_sys_setns"));
++#endif
+ 	return READ_ONCE(yz_sys_setns_ptr) ? 0 : -ENOENT;
+ }
+ 
+ static YZ_INDIRECT_CALL long yz_call_sys_setns(int fd, int nstype)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
++	/* 4.14 sys_setns(fd, nstype). The pt_regs wrapper starts at 4.19. */
++	typedef long (*yz_sys_setns_fn)(int fd, int nstype);
++	yz_sys_setns_fn fn = (yz_sys_setns_fn)READ_ONCE(yz_sys_setns_ptr);
++
++	if (!fn)
++		return -ENOENT;
++	return fn(fd, nstype);
++#else
+ 	yz_syscall_fn fn = READ_ONCE(yz_sys_setns_ptr);
+ 	struct pt_regs regs = { 0 };
+ 
+@@ -92,6 +117,7 @@ static YZ_INDIRECT_CALL long yz_call_sys_setns(int fd, int nstype)
+ 	regs.regs[0] = (u64)(unsigned int)fd;
+ 	regs.regs[1] = (u64)(unsigned int)nstype;
+ 	return fn(&regs);
++#endif
+ }
+ 
+ static bool yz_mount_is_appuid(uid_t uid)
+@@ -641,7 +667,11 @@ static void yz_install_ns_tw_func(struct callback_head *cb)
+ 	}
+ 
+ 	uptr = u64_to_user_ptr(tw->user_status_ptr);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++	if (access_ok(VERIFY_WRITE, uptr, sizeof(s32)))
++#else
+ 	if (access_ok(uptr, sizeof(s32)))
++#endif
+ 		(void)put_user(result, uptr);
+ 
+ 	yz_auth_end();
 diff --git a/kernel/host/patch_text.c b/kernel/host/patch_text.c
 index 4e5c646..666649b 100644
 --- a/kernel/host/patch_text.c
