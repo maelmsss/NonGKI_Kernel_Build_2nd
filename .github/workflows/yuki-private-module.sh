@@ -32,11 +32,21 @@ patch -p1 --forward -d "$YZ" < /tmp/Patches/yukizygisk-4.14-module.patch
 export GNUPGHOME="${RUNNER_TEMP:-/tmp}/yz-gnupg"
 rm -rf "$GNUPGHOME"
 mkdir -m 700 "$GNUPGHOME"
-gpg --batch --yes --pinentry-mode loopback --passphrase '' \
-	--quick-generate-key "YukiZygisk d2s <d2s@localhost>" ed25519 cert 2y
+# Viola accepts only v4 ECDSA on NIST P-521, hashed with SHA-512.
+printf 'digest-algo SHA512\n' > "$GNUPGHOME/gpg.conf"
+gpg --batch --yes --pinentry-mode loopback --passphrase '' --gen-key <<'EOF'
+%no-protection
+Key-Type: ECDSA
+Key-Curve: nistp521
+Key-Usage: cert
+Name-Real: YukiZygisk d2s
+Name-Email: d2s@localhost
+Expire-Date: 2y
+Subkey-Type: ECDSA
+Subkey-Curve: nistp521
+Subkey-Usage: sign
+EOF
 PRIMARY="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10; exit}')"
-gpg --batch --yes --pinentry-mode loopback --passphrase '' \
-	--quick-add-key "$PRIMARY" ed25519 sign 2y
 SIGNER="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10}' | sed -n '2p')"
 [[ "$SIGNER" =~ ^[0-9A-F]{40}$ && "$SIGNER" != "$PRIMARY" ]]
 
@@ -145,11 +155,13 @@ chmod 0755 "$PKG/bin/viola" "$PKG/bin/zygiskd64" "$PKG/bin/zygiskd32" "$PKG/bin/
 	"$PKG/customize.sh" "$PKG/action.sh"
 chmod 0644 "$PKG/module.prop" "$PKG"/lkm/*.ko "$PKG"/lib64/*.so "$PKG"/lib/*.so
 
-cc -std=c11 -O2 -DVIOLA_NO_ARGON2 -I"$YZ/shared/viola" -I"$YZ/build/viola" \
+cc -std=c11 -O2 \
+	-I"$YZ/shared/viola" \
+	-I"$YZ/shared/viola/vendor/libecc/include" \
+	-I"$YZ/build/viola" \
 	"$YZ/userspace/viola/host_verify.c" \
 	"$YZ/shared/viola/viola.c" \
-	"$YZ/shared/viola/vendor/monocypher.c" \
-	"$YZ/shared/viola/vendor/monocypher-ed25519.c" \
+	"$YZ/shared/viola/viola_libecc.c" \
 	-o "$YZ/build/out/viola-host"
 python3 "$YZ/tools/viola.py" sign \
 	--context "$YZ/build/viola" --module-dir "$PKG" \
