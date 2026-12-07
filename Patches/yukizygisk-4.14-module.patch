@@ -15,16 +15,13 @@ index 30a78b2..eb23ebc 100644
  	host/policy_ksu.o \
  	host/inode.o \
  	host/policy_temp.o \
-@@ -47,9 +49,9 @@ yukizygisk-objs := \
- ccflags-y += -I$(src)
+@@ -48,7 +50,7 @@ ccflags-y += -I$(src)
  VIOLA_BUILD_DIR ?= $(src)/../build/viola
  ccflags-y += -I$(src)/../shared/viola -I$(VIOLA_BUILD_DIR)
 -CFLAGS_core/viola_shared.o += -std=gnu11
--CFLAGS_core/viola_monocypher.o += -std=gnu11 -DVIOLA_NO_ARGON2
--CFLAGS_core/viola_ed25519.o += -std=gnu11
+-CFLAGS_core/viola_libecc.o += -std=gnu11 -Oz -I$(src)/../shared/viola/vendor/libecc/include -Wframe-larger-than=4800
 +CFLAGS_viola_shared.o += -std=gnu11
-+CFLAGS_viola_monocypher.o += -std=gnu11 -DVIOLA_NO_ARGON2
-+CFLAGS_viola_ed25519.o += -std=gnu11
++CFLAGS_viola_libecc.o += -std=gnu11 -Oz -I$(src)/../shared/viola/vendor/libecc/include -Wframe-larger-than=4800
  ifneq ($(strip $(VIOLA_KMI_ID)),)
  ccflags-y += -DVIOLA_KMI_ID=$(VIOLA_KMI_ID) -DVIOLA_BUILD_KMI=$(VIOLA_KMI_ID)
  endif
@@ -338,16 +335,6 @@ index 0f4cd63..1a37c9a 100644
  	kfree(mod->sect_attrs);
  	mod->sect_attrs = NULL;
  }
-diff --git a/kernel/core/viola_monocypher.c b/kernel/core/viola_monocypher.c
-index f9c1a00..039ccf8 100644
---- a/kernel/core/viola_monocypher.c
-+++ b/kernel/core/viola_monocypher.c
-@@ -14,4 +14,5 @@
- #define u8 viola_mono_u8
- #define u32 viola_mono_u32
- #define u64 viola_mono_u64
-+#undef current
- #include "../../shared/viola/vendor/monocypher.c"
 diff --git a/kernel/feature/endpoint.c b/kernel/feature/endpoint.c
 index 09e4584..432e8ab 100644
 --- a/kernel/feature/endpoint.c
@@ -1783,3 +1770,31 @@ index 397059f..444cc86 100644
  
  struct callback_head *
  yz_task_work_cancel_match(struct task_struct *task,
+diff --git a/module/customize.sh b/module/customize.sh
+index b55462c..3d30108 100755
+--- a/module/customize.sh
++++ b/module/customize.sh
+@@ -72,8 +72,7 @@ yz_inspect_kernel_config || yz_config_status=$?
+ case "$yz_config_status" in
+ 0) ;;
+ 1)
+-	ui_print "! Unsupported kernel configuration: CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+-	abort "! SUSFS symbol hiding strips required KernelSU symbols; aborting YukiZygisk installation"
++	ui_print "- CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y only filters /proc/kallsyms on this kernel; continuing"
+ 	;;
+ 2)
+ 	ui_print "! Warning: CONFIG_KSU_SUSFS=y detected without symbol hiding; continuing installation"
+diff --git a/shared/viola/kernel_config_guard.h b/shared/viola/kernel_config_guard.h
+index 7418c97..b051839 100644
+--- a/shared/viola/kernel_config_guard.h
++++ b/shared/viola/kernel_config_guard.h
+@@ -97,7 +97,8 @@ yz_scan_kernel_config(const char *config, size_t size)
+ 		if (len == sizeof(YZ_KCONFIG_HIDE_SYMBOLS_LINE) - 1 &&
+ 		    !memcmp(cursor, YZ_KCONFIG_HIDE_SYMBOLS_LINE,
+ 			    sizeof(YZ_KCONFIG_HIDE_SYMBOLS_LINE) - 1))
+-			return YZ_KCONFIG_REJECT_HIDE_SYMBOLS;
++			/* Names are filtered only while printing /proc/kallsyms. */
++			has_susfs = 1;
+ 		if (len == sizeof(YZ_KCONFIG_SUSFS_LINE) - 1 &&
+ 		    !memcmp(cursor, YZ_KCONFIG_SUSFS_LINE,
+ 			    sizeof(YZ_KCONFIG_SUSFS_LINE) - 1))
