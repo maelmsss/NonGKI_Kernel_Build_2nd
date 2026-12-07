@@ -1798,3 +1798,20 @@ index 7418c97..b051839 100644
  		if (len == sizeof(YZ_KCONFIG_SUSFS_LINE) - 1 &&
  		    !memcmp(cursor, YZ_KCONFIG_SUSFS_LINE,
  			    sizeof(YZ_KCONFIG_SUSFS_LINE) - 1))
+diff --git a/kernel/core/viola_libecc.c b/kernel/core/viola_libecc.c
+index 93dbcd0..335810f 100644
+--- a/kernel/core/viola_libecc.c
++++ b/kernel/core/viola_libecc.c
+@@ -8,4 +8,12 @@
+  * Author: Rouyashiki Developers
+  */
+ /* Vendored libecc files retain their original BSD-2-Clause / GPL-2.0 notices. */
++#include <linux/slab.h>
++#include <linux/version.h>
++/* 5.10 renamed kzfree() to kfree_sensitive(). Same operation: zero the slab
++ * object, then free it. 4.14 only has kzfree().
++ */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#define kfree_sensitive(p) kzfree(p)
++#endif
+ #include "../../shared/viola/viola_libecc.c"
