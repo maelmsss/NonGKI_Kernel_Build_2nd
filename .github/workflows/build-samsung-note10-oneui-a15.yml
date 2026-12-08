@@ -168,7 +168,7 @@ jobs:
       - name: 🔗 Patch for no-kprobe
         uses: ./.github/workflows/patch-no-kprobe
 
-            - name: Apply VPNHide kpatch + UDP_SEGMENT backport
+      - name: Apply VPNHide kpatch + UDP_SEGMENT backport
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/device_kernel"
