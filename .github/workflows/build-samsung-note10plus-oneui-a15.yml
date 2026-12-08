@@ -114,7 +114,7 @@ jobs:
       - name: 🔗 Patch for no-kprobe
         uses: ./.github/workflows/patch-no-kprobe
 
-      - name: Apply VPNHide kpatch + UDP_SEGMENT backport
+            - name: Apply VPNHide kpatch + UDP_SEGMENT backport
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/device_kernel"
@@ -594,9 +594,11 @@ jobs:
           print('patched inject_legacy.py for Samsung fib6_info')
           PY
 
-          # Upstream getsockopt already rewrites IP_MTU, TCP_MAXSEG and TCP_INFO
-          # from the spoofed interface, and only when the route device is a VPN.
-          # Keep only IP_MTU_DISCOVER. The backend still does not cover it.
+          # Upstream rewrites TCP_MAXSEG and TCP_INFO only while the route
+          # device is still recognized as the VPN. A recreated tun index
+          # skips that and leaks the tunnel MSS. Always report the
+          # underlying MTU for a hidden UID.
+          # IP_MTU_DISCOVER is still not covered upstream.
           python3 - << 'PY'
           from pathlib import Path
           import sys
@@ -609,7 +611,7 @@ jobs:
           ))
           reps.append((
           "\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (level == SOL_SOCKET) {\n",
-          """\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint cur = 0, reported = IP_PMTUDISC_DO;\n\n\t\tif (len >= (int)sizeof(cur) &&\n\t\t    !copy_from_user(&cur, optval, sizeof(cur)) &&\n\t\t    cur == IP_PMTUDISC_DONT &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\n\tif (level == SOL_SOCKET) {\n"""
+          """\tsk = sock->sk;\n\tget_spoof_ip(&sip);\n\n\tif (level == SOL_TCP &&\n\t    (optname == TCP_MAXSEG || optname == TCP_INFO)) {\n\t\tint mtu = sk->sk_family == AF_INET6 ? sip.ipv6_mtu : sip.ipv4_mtu;\n\t\tint mss;\n\n\t\tif (mtu < 1500)\n\t\t\tmtu = 1500;\n\t\tif (sk->sk_type == SOCK_STREAM &&\n\t\t    sk->sk_protocol == IPPROTO_TCP) {\n\t\t\tlock_sock(sk);\n\t\t\tmss = tcp_mtu_to_mss(sk, mtu);\n\t\t\trelease_sock(sk);\n\t\t} else {\n\t\t\tmss = 1460;\n\t\t}\n\t\tif (mss < 1380)\n\t\t\tmss = sk->sk_family == AF_INET6 ? 1440 : 1460;\n\t\tif (optname == TCP_MAXSEG) {\n\t\t\tif (len >= (int)sizeof(mss) &&\n\t\t\t    !copy_to_user(optval, &mss, sizeof(mss)))\n\t\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\t\treturn;\n\t\t}\n\t\tif ((size_t)len > offsetof(struct tcp_info, tcpi_snd_mss) &&\n\t\t    !copy_to_user(optval + offsetof(struct tcp_info, tcpi_snd_mss),\n\t\t\t\t  &mss, sizeof(mss)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\tif ((size_t)len > offsetof(struct tcp_info, tcpi_pmtu))\n\t\t\tcopy_to_user(optval + offsetof(struct tcp_info, tcpi_pmtu),\n\t\t\t\t     &mtu, sizeof(mtu));\n\t\treturn;\n\t}\n\n\tif (((level == SOL_IP || level == IPPROTO_IP) &&\n\t     optname == IP_MTU_DISCOVER) ||\n\t    ((level == SOL_IPV6 || level == IPPROTO_IPV6) &&\n\t     optname == IPV6_MTU_DISCOVER)) {\n\t\tint cur = 0, reported = IP_PMTUDISC_DO;\n\n\t\tif (len >= (int)sizeof(cur) &&\n\t\t    !copy_from_user(&cur, optval, sizeof(cur)) &&\n\t\t    cur == IP_PMTUDISC_DONT &&\n\t\t    !copy_to_user(optval, &reported, sizeof(reported)))\n\t\t\trecord_kmod_intercept(uid, HOOK_GETSOCKOPT);\n\t\treturn;\n\t}\n\n\tif (level == SOL_SOCKET) {\n"""
           ))
           for i, (old, new) in enumerate(reps):
               n = t.count(old)
@@ -617,7 +619,7 @@ jobs:
                   sys.exit(f'vpnhide mtu discover: pattern {i} count {n}')
               t = t.replace(old, new, 1)
           p.write_text(t)
-          print('vpnhide IP_MTU_DISCOVER fix applied')
+          print('vpnhide MSS and IP_MTU_DISCOVER fix applied')
           PY
           bash /tmp/vpnhide_next_backend/kpatch/scripts/apply.sh "$GITHUB_WORKSPACE/device_kernel" upstream-4.14
           grep -q '^CONFIG_VPNHIDE=y' arch/arm64/configs/exynos9820_defconfig \
@@ -627,6 +629,7 @@ jobs:
           grep -q 'CONFIG_VPNHIDE' security/Makefile
           test -f security/vpnhide/core.c
           echo "VPNHide + UDP_SEGMENT ready"
+
 
       - name: 🧩 Patch Kernel of NoMount
         shell: bash
