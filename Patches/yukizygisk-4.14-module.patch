@@ -382,50 +382,6 @@ index 1924f8c..d30c9ca 100644
  #include <linux/random.h>
  #include <linux/slab.h>
  #include <linux/spinlock.h>
-diff --git a/kernel/feature/lifecycle.c b/kernel/feature/lifecycle.c
-index ec925d4..ad9dcb6 100644
---- a/kernel/feature/lifecycle.c
-+++ b/kernel/feature/lifecycle.c
-@@ -32,6 +32,8 @@
- #include "internal.h"
- #include "klog.h" // IWYU pragma: keep
- 
-+void yz_lifecycle_on_setresuid(uid_t old_uid, uid_t new_uid);
-+
- enum yz_lifecycle_state {
- 	YZ_LIFECYCLE_FORKED, /* born from zygote; identity not yet known */
- 	YZ_LIFECYCLE_SPECIALIZED, /* dropped to its app uid */
-@@ -313,10 +315,18 @@ static void yz_lifecycle_on_sys_exit(void *data, struct pt_regs *regs, long ret)
- 	yz_lifecycle_on_setresuid((uid_t)-1, current_uid().val);
- }
- 
-+static bool yz_lifecycle_setresuid_bridge;
-+
- static int yz_lifecycle_tracepoint_init(void)
- {
- 	int ret;
- 
-+#if !defined(CONFIG_FTRACE_SYSCALLS)
-+	yz414_set_setresuid_hook(yz_lifecycle_on_setresuid);
-+	yz_lifecycle_setresuid_bridge = true;
-+	pr_info("yukizygisk: lifecycle: setresuid direct bridge armed\n");
-+	return 0;
-+#endif
- 	ret = yz_lifecycle_register_tracepoint(
- 	    &yz_lifecycle_trace_sys_exit_tp, "sys_exit",
- 	    (void *)yz_lifecycle_on_sys_exit);
-@@ -329,6 +339,11 @@ static int yz_lifecycle_tracepoint_init(void)
- 
- static void yz_lifecycle_tracepoint_exit(void)
- {
-+	if (yz_lifecycle_setresuid_bridge) {
-+		yz414_set_setresuid_hook(NULL);
-+		yz_lifecycle_setresuid_bridge = false;
-+		return;
-+	}
- 	if (!yz_lifecycle_trace_sys_exit_registered)
- 		return;
- 	yz_lifecycle_unregister_tracepoint(&yz_lifecycle_trace_sys_exit_tp,
 diff --git a/kernel/host/lsm.c b/kernel/host/lsm.c
 index 24a98b2..7d5b5d3 100644
 --- a/kernel/host/lsm.c
@@ -575,18 +531,19 @@ diff --git a/kernel/host/mount.c b/kernel/host/mount.c
 index 2a439ae..58d2da2 100644
 --- a/kernel/host/mount.c
 +++ b/kernel/host/mount.c
-@@ -34,8 +34,11 @@
- #include <linux/types.h>
- #include <linux/uaccess.h>
+@@ -38,9 +38,12 @@
  #include <linux/uidgid.h>
-+#include <linux/version.h>
  #include <linux/vmalloc.h>
+ #ifdef CONFIG_COMPAT
+ #include <linux/compat.h>
+ #endif
++#include <linux/version.h>
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 2, 0)
  #include <uapi/linux/mount.h>
 +#endif
  #include <uapi/linux/sched.h>
  
- #include "host/host.h"
+ #include "core/auth.h"
 @@ -60,6 +63,14 @@ static bool yz_d_drop_checked;
  
  static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
