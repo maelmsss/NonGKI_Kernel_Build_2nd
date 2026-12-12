@@ -11,7 +11,7 @@ KMI_NAME="android13-5.10"
 KMI_ID=2
 
 sudo apt-get update -y
-sudo apt-get install -y cmake ninja-build unzip python3-pip gnupg nodejs npm
+sudo apt-get install -y cmake ninja-build unzip python3-pip gnupg
 python3 -m pip install --user --break-system-packages 'cryptography>=46,<47'
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -107,11 +107,19 @@ stage_lib "$YZ/build/armeabi-v7a/userspace/zygisk/core/libzygisk32.so" "$YZ/buil
 stage_lib "$YZ/build/armeabi-v7a/userspace/zygisk/core/libyloader32.so" "$YZ/build/out/libyloader32.so"
 stage_lib "$YZ/build/armeabi-v7a/userspace/zygisk/core/libyukizncore32.so" "$YZ/build/out/libyukizncore32.so"
 
+if ! command -v pnpm >/dev/null 2>&1; then
+	echo "pnpm is missing. Set up Node.js 24 and pnpm 12.28.0 before this script." >&2
+	exit 1
+fi
 (
-	cd "$YZ/tools/webui"
-	npm ci --include=dev --no-audit --no-fund
-	npm run bundle
+	cd "$YZ/webui"
+	pnpm install --frozen-lockfile
+	pnpm build
 )
+if [[ ! -f "$YZ/build/webui/index.html" ]]; then
+	echo "WebUI build did not produce $YZ/build/webui/index.html" >&2
+	exit 1
+fi
 
 PKG="$YZ/build/package"
 rm -rf "$PKG"
