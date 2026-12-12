@@ -1035,14 +1035,16 @@ index 0495111..e86c03f 100644
  static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
  {
  	char *tmp = (char *)__get_free_page(GFP_KERNEL);
-@@ -1807,6 +1814,17 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
+@@ -1807,6 +1814,19 @@ static int do_proc_readlink(struct path *path, char __user *buffer, int buflen)
  	if (!tmp)
  		return -ENOMEM;
  
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +	if (SUSFS_IS_INODE_OPEN_REDIRECT(path->dentry->d_inode)) {
-+		if (!susfs_open_redirect_spoof_do_proc_readlink(path->dentry->d_inode, tmp, buflen)) {
++		if (!susfs_open_redirect_spoof_do_proc_readlink(path->dentry->d_inode, tmp, PAGE_SIZE)) {
 +			len = strlen(tmp);
++			if (len > buflen)
++				len = buflen;
 +			if (copy_to_user(buffer, tmp, len))
 +				len = -EFAULT;
 +			goto out;
@@ -1053,7 +1055,7 @@ index 0495111..e86c03f 100644
  	pathname = d_path(path, tmp, PAGE_SIZE);
  	len = PTR_ERR(pathname);
  	if (IS_ERR(pathname))
-@@ -2370,6 +2388,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+@@ -2370,6 +2390,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
  				vma = vma->vm_next) {
  			if (!vma->vm_file)
  				continue;
@@ -2160,7 +2162,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,2787 @@
+@@ -0,0 +1,2816 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -3399,7 +3401,8 @@ index 0000000..0000001
 +out_spoof_kstat:
 +	rcu_read_lock();
 +	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_ino) {
-+		if (entry->target_dev == target_dev &&
++		if (entry->target_ino == target_ino &&
++			entry->target_dev == target_dev &&
 +			entry->is_fuse == is_fuse)
 +		{
 +			SUSFS_LOGI("spoofing kstat for vfs_getattr_nosec, target_ino: %lu, target_dev: %u\n",
@@ -3468,7 +3471,8 @@ index 0000000..0000001
 +out_spoof_kstat:
 +	rcu_read_lock();
 +	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_ino) {
-+		if (entry->target_dev == target_dev &&
++		if (entry->target_ino == target_ino &&
++			entry->target_dev == target_dev &&
 +			entry->is_fuse == is_fuse)
 +		{
 +			SUSFS_LOGI("spoofing kstat for show_map_vma, target_ino: %lu, target_dev: %u\n", target_ino, target_dev);
@@ -3490,7 +3494,9 @@ index 0000000..0000001
 +
 +	rcu_read_lock();
 +	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, target_inode->i_ino) {
-+		if (entry->target_dev == inode->i_sb->s_dev)
++		if (entry->target_ino == target_inode->i_ino &&
++			entry->target_dev == target_inode->i_sb->s_dev &&
++			entry->is_fuse == *is_fuse)
 +		{
 +			SUSFS_LOGI("spoofing kstat for vfs_statfs, target_ino: %lu, target_dev: %u\n", target_inode->i_ino, target_inode->i_sb->s_dev);
 +			memcpy(buf, &entry->spoofed_kstatfs, sizeof(struct kstatfs));
@@ -3507,7 +3513,8 @@ index 0000000..0000001
 +
 +	rcu_read_lock();
 +	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, *out_target_ino) {
-+		if (entry->target_dev == *out_target_dev)
++		if (entry->target_ino == *out_target_ino &&
++			entry->target_dev == *out_target_dev)
 +		{
 +			SUSFS_LOGI("spoofing kstat for inotify_fdinfo, target_ino: %lu, target_dev: %u\n", *out_target_ino, *out_target_dev);
 +			*out_target_ino = entry->info.spoofed_ino;
@@ -3524,7 +3531,8 @@ index 0000000..0000001
 +
 +	rcu_read_lock();
 +	hash_for_each_possible_rcu(SUS_KSTAT_HLIST, entry, node, *out_target_ino) {
-+		if (entry->target_dev == target_dev)
++		if (entry->target_ino == *out_target_ino &&
++			entry->target_dev == target_dev)
 +		{
 +			SUSFS_LOGI("spoofing kstat for proc_fd_seq_show, target_ino: %lu, target_dev: %u\n", *out_target_ino, target_dev);
 +			*out_target_mnt_id = entry->spoofed_mnt_id;
@@ -3871,6 +3879,7 @@ index 0000000..0000001
 +
 +	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 +		if (!entry->reversed_lookup_only &&
++			entry->target_ino == inode->i_ino &&
 +			entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			switch(entry->info.uid_scheme) {
@@ -3915,6 +3924,7 @@ index 0000000..0000001
 +
 +	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 +		if (entry->reversed_lookup_only &&
++			entry->target_ino == inode->i_ino &&
 +			entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			SUSFS_LOGI("spoof path '%s' to '%s'\n",
@@ -3948,6 +3958,7 @@ index 0000000..0000001
 +
 +	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 +		if (entry->reversed_lookup_only &&
++			entry->target_ino == inode->i_ino &&
 +			entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			SUSFS_LOGI("spoof path '%s' to '%s'\n",
@@ -3984,6 +3995,7 @@ index 0000000..0000001
 +
 +	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 +		if (entry->reversed_lookup_only &&
++			entry->target_ino == inode->i_ino &&
 +			entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			SUSFS_LOGI("spoof maps ino/dev/name for redirected path: '%s'\n",
@@ -4252,6 +4264,7 @@ index 0000000..0000001
 +	if (!wd->inode) {
 +		SUSFS_LOGE("wd->inode is NULL\n");
 +		path_put(&wd->kpath);
++		memset(&wd->kpath, 0, sizeof(wd->kpath));
 +		return -ENOENT;
 +	}
 +	ihold(wd->inode);
@@ -4262,6 +4275,7 @@ index 0000000..0000001
 +		iput(wd->inode);
 +		wd->inode = NULL;
 +		path_put(&wd->kpath);
++		memset(&wd->kpath, 0, sizeof(wd->kpath));
 +		return ret;
 +	}
 +	SUSFS_LOGI("watching %s\n", wd->path);
@@ -4334,21 +4348,29 @@ index 0000000..0000001
 +	ret = fsnotify_add_mark(m, g, inode, NULL, 0);
 +#endif
 +
-+	if (ret) {
-+		fsnotify_put_mark(m);
++	fsnotify_put_mark(m);
++	if (ret)
 +		return -EINVAL;
-+	}
-+	*out = m;
++	*out = NULL;
 +	return 0;
++}
++
++static void susfs_disable_sdcard_not_decrypted(void)
++{
++	SUSFS_LOGI("/sdcard is forcibly set decrypted\n");
++	if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
++		static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
 +}
 +
 +static int susfs_sdcard_monitor_fn(void *data)
 +{
 +	struct cred *cred = prepare_creds();
++	struct fsnotify_group *grp;
 +	int ret = 0;
 +
 +	if (!cred) {
 +		SUSFS_LOGE("failed to prepare creds!\n");
++		susfs_disable_sdcard_not_decrypted();
 +		return -ENOMEM;
 +	}
 +
@@ -4357,6 +4379,7 @@ index 0000000..0000001
 +
 +	if (!susfs_is_current_ksu_domain()) {
 +		SUSFS_LOGE("domain is not ksu, exiting the thread\n");
++		susfs_disable_sdcard_not_decrypted();
 +		return -EINVAL;
 +	}
 +
@@ -4366,17 +4389,27 @@ index 0000000..0000001
 +	INIT_DELAYED_WORK(&sdcard_cleanup_dwork, susfs_sdcard_cleanup_fn);
 +
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
-+	g = fsnotify_alloc_group(&fsnotify_ops, 0);
++	grp = fsnotify_alloc_group(&fsnotify_ops, 0);
 +#else
-+	g = fsnotify_alloc_group(&fsnotify_ops);
++	grp = fsnotify_alloc_group(&fsnotify_ops);
 +#endif
-+	if (IS_ERR(g)) {
-+		return PTR_ERR(g);
++	if (IS_ERR(grp)) {
++		SUSFS_LOGE("failed to alloc fsnotify group (%ld)\n", PTR_ERR(grp));
++		susfs_disable_sdcard_not_decrypted();
++		return PTR_ERR(grp);
 +	}
++	WRITE_ONCE(g, grp);
 +
 +	ret = watch_one_dir(&g_watch);
 +
 +	SUSFS_LOGI("ret: %d\n", ret);
++	if (ret) {
++		grp = xchg(&g, NULL);
++		if (grp)
++			fsnotify_destroy_group(grp);
++		susfs_disable_sdcard_not_decrypted();
++		return ret;
++	}
 +
 +	return 0;
 +}
@@ -4384,9 +4417,7 @@ index 0000000..0000001
 +void susfs_start_sdcard_monitor_fn(void) {
 +	if (IS_ERR(kthread_run(susfs_sdcard_monitor_fn, NULL, "susfs_sdcard_monitor"))) {
 +		SUSFS_LOGE("failed to create thread susfs_sdcard_monitor\n");
-+		SUSFS_LOGI("/sdcard is forcibly set decrypted\n");
-+		if (static_key_enabled(&susfs_is_sdcard_android_data_not_decrypted))
-+			static_branch_disable(&susfs_is_sdcard_android_data_not_decrypted);
++		susfs_disable_sdcard_not_decrypted();
 +	}
 +}
 +
