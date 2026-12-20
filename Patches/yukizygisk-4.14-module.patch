@@ -577,7 +577,13 @@ diff --git a/kernel/host/mount.c b/kernel/host/mount.c
 index c637b75..f57ed40 100644
 --- a/kernel/host/mount.c
 +++ b/kernel/host/mount.c
-@@ -27,7 +27,10 @@
+@@ -12,4 +12,5 @@
+ #include <asm/mman.h>
+ #include <asm/ptrace.h>
++#include <linux/ptrace.h>
+ #include <linux/cred.h>
+ #include <linux/dcache.h>
+@@ -27,7 +28,10 @@
  #include <linux/namei.h>
  #include <linux/page-flags.h>
  #include <linux/path.h>
@@ -588,7 +594,7 @@ index c637b75..f57ed40 100644
  #include <linux/pid.h>
  #include <linux/printk.h>
  #include <linux/random.h>
-@@ -49,7 +52,9 @@
+@@ -49,7 +53,9 @@
  #ifdef CONFIG_COMPAT
  #include <linux/compat.h>
  #endif
@@ -598,7 +604,7 @@ index c637b75..f57ed40 100644
  #include <uapi/linux/sched.h>
  #if defined(__has_include)
  #if __has_include(<linux/pgsize_migration_inline.h>)
-@@ -81,6 +86,14 @@ static bool yz_d_drop_checked;
+@@ -81,6 +87,14 @@ static bool yz_d_drop_checked;
  
  static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
  {
@@ -613,7 +619,7 @@ index c637b75..f57ed40 100644
  	yz_d_drop_fn fn;
  
  	if (!dentry)
-@@ -93,18 +106,32 @@ static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
+@@ -93,18 +107,32 @@ static YZ_INDIRECT_CALL void yz_drop_proc_dentry(struct dentry *dentry)
  	fn = READ_ONCE(yz_d_drop_ptr);
  	if (fn && dentry->d_sb && dentry->d_sb->s_magic == PROC_SUPER_MAGIC)
  		fn(dentry);
@@ -646,7 +652,7 @@ index c637b75..f57ed40 100644
  	yz_syscall_fn fn = READ_ONCE(yz_sys_setns_ptr);
  	struct pt_regs regs = { 0 };
  
-@@ -113,6 +140,7 @@ static YZ_INDIRECT_CALL long yz_call_sys_setns(int fd, int nstype)
+@@ -113,6 +141,7 @@ static YZ_INDIRECT_CALL long yz_call_sys_setns(int fd, int nstype)
  	regs.regs[0] = (u64)(unsigned int)fd;
  	regs.regs[1] = (u64)(unsigned int)nstype;
  	return fn(&regs);
@@ -654,7 +660,7 @@ index c637b75..f57ed40 100644
  }
  
  static bool yz_mount_is_appuid(uid_t uid)
-@@ -1621,7 +1649,11 @@ static void yz_install_ns_tw_func(struct callback_head *cb)
+@@ -1621,7 +1650,11 @@ static void yz_install_ns_tw_func(struct callback_head *cb)
  	}
  
  	uptr = u64_to_user_ptr(tw->user_status_ptr);
