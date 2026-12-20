@@ -1,4 +1,5 @@
 diff --git a/kernel/Makefile b/kernel/Makefile
+index 94675b4..cc99477 100644
 --- a/kernel/Makefile
 +++ b/kernel/Makefile
 @@ -6,7 +6,7 @@
@@ -10,10 +11,34 @@ diff --git a/kernel/Makefile b/kernel/Makefile
  	    extable.o params.o \
  	    kthread.o sys_ni.o nsproxy.o \
  	    notifier.o ksysfs.o cred.o reboot.o \
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+index 371ebb2..8f5d433 100644
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -291,8 +291,16 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	int ret = 0;
+ 
+ 	/* We only trust the superuser with rebooting the system. */
+-	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+-		return -EPERM;
++	{
++		void yz414_notify_reboot(int magic1, int magic2,
++					 unsigned int cmd, void __user *arg);
++
++		if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
++			return -EPERM;
++
++		/* Private YukiZygisk magic is rejected below. Notify first. */
++		yz414_notify_reboot(magic1, magic2, cmd, arg);
++	}
+ 
+ 	/* For safety, we require "magic" arguments. */
+ 	if (magic1 != LINUX_REBOOT_MAGIC1 ||
 diff --git a/kernel/sys.c b/kernel/sys.c
+index fbce33f..aed76c2 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
-@@ -595,6 +595,10 @@
+@@ -595,6 +595,10 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
  }
  
  
@@ -24,7 +49,7 @@ diff --git a/kernel/sys.c b/kernel/sys.c
  /*
   * This function implements a generic ability to update ruid, euid,
   * and suid.  This allows you to implement the 4.4 compatible seteuid().
-@@ -657,7 +661,10 @@
+@@ -657,7 +661,10 @@ SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
  	if (retval < 0)
  		goto error;
  
@@ -36,7 +61,7 @@ diff --git a/kernel/sys.c b/kernel/sys.c
  
  error:
  	abort_creds(new);
-@@ -2400,6 +2407,8 @@
+@@ -2400,6 +2407,8 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
  	if (error != -ENOSYS)
  		return error;
  
@@ -47,14 +72,16 @@ diff --git a/kernel/sys.c b/kernel/sys.c
  	case PR_SET_PDEATHSIG:
 diff --git a/kernel/yukizygisk_bridge.c b/kernel/yukizygisk_bridge.c
 new file mode 100644
+index 0000000..b35bda9
 --- /dev/null
 +++ b/kernel/yukizygisk_bridge.c
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,79 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
-+ * Direct prctl / setresuid bridge for YukiZygisk on kernels built without
-+ * CONFIG_KPROBES and CONFIG_FTRACE_SYSCALLS.
++ * Direct prctl / setresuid / reboot bridge for YukiZygisk on kernels built
++ * without CONFIG_KPROBES and CONFIG_FTRACE_SYSCALLS.
 + */
++#include <linux/compiler.h>
 +#include <linux/export.h>
 +#include <linux/rcupdate.h>
 +#include <linux/types.h>
@@ -64,6 +91,8 @@ new file mode 100644
 +				unsigned long arg3, unsigned long arg4,
 +				unsigned long arg5);
 +static void (*yz414_setresuid_hook)(uid_t old_uid, uid_t new_uid);
++static void (*yz414_reboot_hook)(int magic1, int magic2, unsigned int cmd,
++				 void __user *arg);
 +
 +void yz414_notify_prctl(int option, unsigned long arg2, unsigned long arg3,
 +			unsigned long arg4, unsigned long arg5)
@@ -89,6 +118,18 @@ new file mode 100644
 +	rcu_read_unlock();
 +}
 +
++void yz414_notify_reboot(int magic1, int magic2, unsigned int cmd,
++			 void __user *arg)
++{
++	void (*fn)(int, int, unsigned int, void __user *);
++
++	rcu_read_lock();
++	fn = READ_ONCE(yz414_reboot_hook);
++	if (fn)
++		fn(magic1, magic2, cmd, arg);
++	rcu_read_unlock();
++}
++
 +void yz414_set_prctl_hook(void (*fn)(int, unsigned long, unsigned long,
 +				     unsigned long, unsigned long))
 +{
@@ -105,3 +146,12 @@ new file mode 100644
 +		synchronize_rcu();
 +}
 +EXPORT_SYMBOL_GPL(yz414_set_setresuid_hook);
++
++void yz414_set_reboot_hook(void (*fn)(int magic1, int magic2, unsigned int cmd,
++				      void __user *arg))
++{
++	WRITE_ONCE(yz414_reboot_hook, fn);
++	if (!fn)
++		synchronize_rcu();
++}
++EXPORT_SYMBOL_GPL(yz414_set_reboot_hook);
