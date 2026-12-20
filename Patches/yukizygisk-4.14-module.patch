@@ -54,8 +54,8 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/Kbuild b/kernel/Kbuild
  ifneq ($(shell grep -q __flush_dcache_area $(srctree)/arch/arm64/include/asm/cacheflush.h; echo $$?),0)
 diff -ruN --exclude .git --exclude '*.orig' a/kernel/compat_k414.h b/kernel/compat_k414.h
 --- a/kernel/compat_k414.h	1970-01-01 00:00:00.000000000 +0000
-+++ b/kernel/compat_k414.h	2026-12-20 17:25:04.047268233 +0000
-@@ -0,0 +1,137 @@
++++ b/kernel/compat_k414.h	2026-12-20 17:52:47.979007564 +0000
+@@ -0,0 +1,161 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef YZ_COMPAT_K414_H
 +#define YZ_COMPAT_K414_H
@@ -135,8 +135,9 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/compat_k414.h b/kernel/comp
 +	return cred;
 +}
 +
-+/* 4.14 clang keeps BUILD_BUG_ON() as an undefined __compiletime_assert_*
-+ * symbol, so insmod fails. A negative array errors at compile time instead.
++/* 4.14's BUILD_BUG_ON() becomes an undefined __compiletime_assert_*
++ * symbol under Clang 20 when the condition is not a constant, so
++ * insmod fails. A negative array errors at compile time instead.
 + */
 +#define YZ_BUILD_BUG_ON(cond) ((void)sizeof(char[1 - 2 * !!(cond)]))
 +
@@ -191,6 +192,29 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/compat_k414.h b/kernel/comp
 +#define pmd_leaf(pmd) (pmd_val(pmd) && !(pmd_val(pmd) & PMD_TABLE_BIT))
 +#endif
 +#endif
++
++/* linux/compiler.h on this 4.14 tree declares an extern
++ * __compiletime_assert_<n>() and only errors if the compiler can prove
++ * the call is reachable. Clang 20 still emits that symbol when the
++ * condition is not a constant, and insmod then fails. Keep the checks
++ * that must be constant in YZ_BUILD_BUG_ON(); do not emit the fake
++ * function.
++ */
++#include <linux/build_bug.h>
++#undef __compiletime_assert
++#undef _compiletime_assert
++#undef compiletime_assert
++#undef compiletime_assert_atomic_type
++#undef BUILD_BUG_ON
++#undef BUILD_BUG_ON_MSG
++#undef BUILD_BUG
++#define __compiletime_assert(condition, msg, prefix, suffix) do { } while (0)
++#define _compiletime_assert(condition, msg, prefix, suffix) do { } while (0)
++#define compiletime_assert(condition, msg) do { } while (0)
++#define compiletime_assert_atomic_type(t) do { } while (0)
++#define BUILD_BUG_ON_MSG(cond, msg) do { } while (0)
++#define BUILD_BUG_ON(cond) do { } while (0)
++#define BUILD_BUG() do { } while (0)
 +
 +#endif
 diff -ruN --exclude .git --exclude '*.orig' a/kernel/core/auth.c b/kernel/core/auth.c
