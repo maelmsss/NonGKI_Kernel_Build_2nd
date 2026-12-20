@@ -25,11 +25,11 @@ index 371ebb2..8f5d433 100644
 +		void yz414_notify_reboot(int magic1, int magic2,
 +					 unsigned int cmd, void __user *arg);
 +
++		/* Private magic is not a reboot. Queue it before CAP_SYS_BOOT. */
++		yz414_notify_reboot(magic1, magic2, cmd, arg);
++
 +		if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
 +			return -EPERM;
-+
-+		/* Private YukiZygisk magic is rejected below. Notify first. */
-+		yz414_notify_reboot(magic1, magic2, cmd, arg);
 +	}
  
  	/* For safety, we require "magic" arguments. */
