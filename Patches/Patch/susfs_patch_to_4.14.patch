@@ -316,7 +316,18 @@ index 80b743c..c27fde5 100644
  			if (IS_ERR(dentry))
  				return PTR_ERR(dentry);
  		}
-@@ -3391,6 +3548,10 @@ static int do_last(struct nameidata *nd,
+@@ -3429,5 +3429,9 @@ static int do_last(struct nameidata *nd,
+ static int do_last(struct nameidata *nd,
+ 		   struct file *file, const struct open_flags *op,
+-		   int *opened)
++		   int *opened
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		   , struct filename **susfs_redirect_filename
++#endif
++		   )
+ {
+ 	struct dentry *dir = nd->path.dentry;
+@@ -3442,6 +3446,10 @@ static int do_last(struct nameidata *nd,
  	struct path path;
  	int error;
  
@@ -327,6 +338,41 @@ index 80b743c..c27fde5 100644
  	nd->flags &= ~LOOKUP_PARENT;
  	nd->flags |= op->intent;
  
+@@ -3506,6 +3506,18 @@ static int do_last(struct nameidata *nd,
+ 		if ((*opened & FILE_CREATED) ||
+ 		    !S_ISREG(file_inode(file)->i_mode))
+ 			will_truncate = false;
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		if (susfs_redirect_filename &&
++			!(*opened & FILE_CREATED) &&
++			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(file_inode(file)))
++		{
++			struct filename *fake_filename = susfs_open_redirect_spoof_do_sys_openat(file_inode(file));
++			if (fake_filename && !IS_ERR(fake_filename)) {
++				*susfs_redirect_filename = fake_filename;
++				goto out;
++			}
++		}
++#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 		audit_inode(nd->name, file->f_path.dentry, 0);
+ 		goto opened;
+@@ -3563,4 +3575,15 @@ finish_open:
+ 	error = complete_walk(nd);
+ 	if (error)
+ 		return error;
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (susfs_redirect_filename &&
++		SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
++	{
++		struct filename *fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
++		if (fake_filename && !IS_ERR(fake_filename)) {
++			*susfs_redirect_filename = fake_filename;
++			return 0;
++		}
++	}
++#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ 	audit_inode(nd->name, nd->path.dentry, 0);
 @@ -3605,9 +3766,31 @@ static int do_tmpfile(struct nameidata *nd, unsigned flags,
  		const struct open_flags *op,
  		struct file *file, int *opened)
@@ -402,64 +448,64 @@ index 80b743c..c27fde5 100644
  	const char *s;
  	struct file *file;
  	int opened = 0;
-@@ -3690,12 +3899,73 @@ static struct file *path_openat(struct nameidata *nd,
+@@ -3736,3 +3736,7 @@ static struct file *path_openat(struct nameidata *nd,
+ 	while (!(error = link_path_walk(s, nd)) &&
+-		(error = do_last(nd, file, op, &opened)) > 0) {
++		(error = do_last(nd, file, op, &opened
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++			, old_dfd != -1 ? &fake_filename : NULL
++#endif
++		)) > 0) {
+ 		nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
+@@ -3742,12 +3760,64 @@ static struct file *path_openat(struct nameidata *nd,
  			break;
  		}
  	}
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-+		if (!error && old_dfd != -1 &&
-+			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
-+		{
-+			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
-+			if (fake_filename && !IS_ERR(fake_filename)) {
-+				const char *new_s = NULL;
-+				struct file *new_file;
++	if (!error && fake_filename) {
++		const char *new_s = NULL;
 +
-+				terminate_walk(nd);
-+				/*
-+				 * The first do_last() already set FILE_OPENED.
-+				 * A second do_last() on that filp hits
-+				 * BUG_ON(*opened & FILE_OPENED). fput the opened
-+				 * file and start again from an empty one.
-+				 */
-+				new_file = get_empty_filp();
-+				if (IS_ERR(new_file)) {
-+					fput(file);
-+					putname(fake_filename);
-+					return new_file;
-+				}
-+				new_file->f_flags = op->open_flag;
++		terminate_walk(nd);
++		if (opened & FILE_OPENED) {
++			struct file *new_file = get_empty_filp();
++			if (IS_ERR(new_file)) {
 +				fput(file);
-+				file = new_file;
-+				opened = 0;
++				putname(fake_filename);
++				return new_file;
++			}
++			new_file->f_flags = op->open_flag;
++			fput(file);
++			file = new_file;
++			opened = 0;
++		}
 +
-+				restore_nameidata();
-+				set_nameidata(nd, old_dfd, fake_filename);
-+				new_s = path_init(nd, flags);
-+				if (IS_ERR(new_s)) {
-+					/*
-+					 * path_init() drops any RCU lock it took
-+					 * before failing, but leaves LOOKUP_RCU
-+					 * set and nd->path stale. terminate_walk()
-+					 * would unlock a lock it does not hold.
-+					 * file here is the new empty filp.
-+					 */
-+					nd->name = old_name;
-+					putname(fake_filename);
-+					put_filp(file);
-+					return ERR_CAST(new_s);
-+				}
-+				while (!(error = link_path_walk(new_s, nd)) &&
-+					(error = do_last(nd, file, op, &opened)) > 0) {
-+					nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
-+					new_s = trailing_symlink(nd);
-+					if (IS_ERR(new_s)) {
-+						error = PTR_ERR(new_s);
-+						break;
-+					}
-+				}
++		restore_nameidata();
++		set_nameidata(nd, old_dfd, fake_filename);
++		new_s = path_init(nd, flags);
++		if (IS_ERR(new_s)) {
++			/*
++			 * path_init() drops any RCU lock it took
++			 * before failing, but leaves LOOKUP_RCU set
++			 * in nd->flags and nd->path stale, so
++			 * terminate_walk() here would unlock an
++			 * unheld lock / double-put the path. Only
++			 * undo what the hook itself changed.
++			 */
++			nd->name = old_name;
++			putname(fake_filename);
++			put_filp(file);
++			return ERR_CAST(new_s);
++		}
++		while (!(error = link_path_walk(new_s, nd)) &&
++			(error = do_last(nd, file, op, &opened, NULL)) > 0) {
++			nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
++			new_s = trailing_symlink(nd);
++			if (IS_ERR(new_s)) {
++				error = PTR_ERR(new_s);
++				break;
 +			}
 +		}
++	}
 +#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
  	terminate_walk(nd);
  out2:
@@ -1010,6 +1056,15 @@ index c62a87e..a344469 100644
  		seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
  			   inode_mark->wd, inode->i_ino, inode->i_sb->s_dev,
  			   inotify_mark_user_mask(mark));
+@@ -102,4 +102,8 @@ void inotify_show_fdinfo(struct seq_file *m, struct file *f)
+ #ifdef CONFIG_FANOTIFY
+ 
++#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
++static void fanotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark, struct file *file)
++#else
+ static void fanotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark)
++#endif
+ {
 diff --git a/fs/proc/base.c b/fs/proc/base.c
 index 0495111..e86c03f 100644
 --- a/fs/proc/base.c
@@ -2162,7 +2217,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,2816 @@
+@@ -0,0 +1,2822 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -3769,6 +3824,24 @@ index 0000000..0000001
 +		goto out_path_put_target_path;
 +	}
 +
++	{
++		struct dentry *parent_dentry = dget_parent(target_path.dentry);
++		struct inode *parent_inode = d_backing_inode(parent_dentry);
++		struct inode *root_inode = target_inode->i_sb->s_root ?
++			d_backing_inode(target_inode->i_sb->s_root) : NULL;
++		bool has_atomic_open =
++			(parent_inode && parent_inode->i_op && parent_inode->i_op->atomic_open) ||
++			(target_inode->i_op && target_inode->i_op->atomic_open) ||
++			(root_inode && root_inode->i_op && root_inode->i_op->atomic_open);
++
++		dput(parent_dentry);
++		if (has_atomic_open) {
++			SUSFS_LOGE("atomic_open fs is not supported for open_redirect feature\n");
++			info.err = -EOPNOTSUPP;
++			goto out_path_put_target_path;
++		}
++	}
++
 +	new_entry_target = kzalloc(sizeof(struct st_susfs_open_redirect_hlist), GFP_KERNEL);
 +	if (!new_entry_target) {
 +		info.err = -ENOMEM;
@@ -3927,25 +4000,13 @@ index 0000000..0000001
 +			entry->target_ino == inode->i_ino &&
 +			entry->target_dev == inode->i_sb->s_dev)
 +		{
++			int len;
++
 +			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 +					entry->info.target_pathname, entry->info.redirected_pathname);
-+			/*
-+			 * Same contract as readlink_copy(): return the copied length.
-+			 * Returning 0 makes userspace see an empty symlink.
-+			 */
-+			{
-+				int len = strlen(entry->info.redirected_pathname);
-+
-+				if (len > buflen)
-+					len = buflen;
-+				if (copy_to_user(buffer, entry->info.redirected_pathname, len)) {
-+					SUSFS_LOGE("copy_to_user() failed\n");
-+					srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-+					return -EFAULT;
-+				}
-+				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-+				return len;
-+			}
++			len = readlink_copy(buffer, buflen, entry->info.redirected_pathname);
++			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
++			return len;
 +		}
 +	}
 +	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
@@ -4218,9 +4279,9 @@ index 0000000..0000001
 +	struct fsnotify_mark *mark;
 +};
 +
-+static struct fsnotify_group *g;
++static struct fsnotify_group *susfs_fsnotify_group;
 +
-+static struct watch_dir g_watch = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
++static struct watch_dir susfs_watch_dir_data_media_0 = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
 +									.mask = (FS_EVENT_ON_CHILD | FS_ISDIR | FS_OPEN_PERM) };
 +
 +static int add_mark_on_inode(struct inode *inode, u32 mask,
@@ -4239,17 +4300,17 @@ index 0000000..0000001
 +	SUSFS_LOGI("/sdcard is decrypted\n");
 +	SUSFS_LOGI("cleaning up fsnotify sdcard watch\n");
 +
-+	grp = xchg(&g, NULL);
++	grp = xchg(&susfs_fsnotify_group, NULL);
 +	if (grp)
 +		fsnotify_destroy_group(grp);
 +
-+	inode = xchg(&g_watch.inode, NULL);
++	inode = xchg(&susfs_watch_dir_data_media_0.inode, NULL);
 +	if (inode)
 +		iput(inode);
 +
-+	if (g_watch.kpath.mnt) {
-+		path_put(&g_watch.kpath);
-+		memset(&g_watch.kpath, 0, sizeof(g_watch.kpath));
++	if (susfs_watch_dir_data_media_0.kpath.mnt) {
++		path_put(&susfs_watch_dir_data_media_0.kpath);
++		memset(&susfs_watch_dir_data_media_0.kpath, 0, sizeof(susfs_watch_dir_data_media_0.kpath));
 +	}
 +}
 +
@@ -4335,17 +4396,17 @@ index 0000000..0000001
 +
 +/* From KernelSU */
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
-+	fsnotify_init_mark(m, g);
++	fsnotify_init_mark(m, susfs_fsnotify_group);
 +	m->mask = mask;
 +	ret = fsnotify_add_inode_mark(m, inode, 0);
 +#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
-+	fsnotify_init_mark(m, g);
++	fsnotify_init_mark(m, susfs_fsnotify_group);
 +	m->mask = mask;
 +	ret = fsnotify_add_mark(m, inode, NULL, 0);
 +#else
 +	fsnotify_init_mark(m, m_free);
 +	m->mask = mask;
-+	ret = fsnotify_add_mark(m, g, inode, NULL, 0);
++	ret = fsnotify_add_mark(m, susfs_fsnotify_group, inode, NULL, 0);
 +#endif
 +
 +	fsnotify_put_mark(m);
@@ -4398,13 +4459,13 @@ index 0000000..0000001
 +		susfs_disable_sdcard_not_decrypted();
 +		return PTR_ERR(grp);
 +	}
-+	WRITE_ONCE(g, grp);
++	WRITE_ONCE(susfs_fsnotify_group, grp);
 +
-+	ret = watch_one_dir(&g_watch);
++	ret = watch_one_dir(&susfs_watch_dir_data_media_0);
 +
 +	SUSFS_LOGI("ret: %d\n", ret);
 +	if (ret) {
-+		grp = xchg(&g, NULL);
++		grp = xchg(&susfs_fsnotify_group, NULL);
 +		if (grp)
 +			fsnotify_destroy_group(grp);
 +		susfs_disable_sdcard_not_decrypted();
@@ -5514,7 +5575,7 @@ index b5bfcdc..8af2521 100644
  #if defined(CONFIG_SEC_DEBUG)
  #include <linux/sec_debug.h>
  #endif
-@@ -645,17 +648,41 @@ static int s_show(struct seq_file *m, void *p)
+@@ -645,17 +648,60 @@ static int s_show(struct seq_file *m, void *p)
 +#ifdef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
 +	if (susfs_starts_with(iter->module_name, "yukizygisk") ||
 +	    susfs_starts_with(iter->name, "ksu_") ||
@@ -5536,7 +5597,26 @@ index b5bfcdc..8af2521 100644
 +	    susfs_starts_with(iter->name, "setenforce") ||
 +	    susfs_starts_with(iter->name, "is_zygote") ||
 +	    susfs_starts_with(iter->name, "yukizygisk") ||
-+	    susfs_starts_with(iter->name, "yz414_"))
++	    susfs_starts_with(iter->name, "yz414_") ||
++	    !strcmp(iter->name, "OPEN_REDIRECT_HLIST") ||
++	    !strcmp(iter->name, "SUS_KSTAT_HLIST") ||
++	    !strcmp(iter->name, "SUS_AVD_ALLOWED_HLIST") ||
++	    !strcmp(iter->name, "SUS_TYPE_HLIST") ||
++	    !strcmp(iter->name, "LH_SUS_PATH_LOOP") ||
++	    !strcmp(iter->name, "sus_path_uid_filter_bitmap") ||
++	    !strcmp(iter->name, "priority_uid_filter_bitmap") ||
++	    !strcmp(iter->name, "fake_cmdline_or_bootconfig") ||
++	    !strcmp(iter->name, "my_uname") ||
++	    !strcmp(iter->name, "sdcard_cleanup_dwork") ||
++	    !strcmp(iter->name, "sdcard_cleanup_scheduled") ||
++	    !strcmp(iter->name, "copy_config_to_buf") ||
++	    !strcmp(iter->name, "calculate_f_flags_wrapper") ||
++	    !strcmp(iter->name, "statfs_by_dentry_wrapper") ||
++	    !strcmp(iter->name, "fsnotify_ops") ||
++	    !strcmp(iter->name, "add_mark_on_inode") ||
++	    !strcmp(iter->name, "watch_one_dir") ||
++	    !strcmp(iter->name, "avd_allowed_counter") ||
++	    !strcmp(iter->name, "is_i_uid_not_allowed"))
 +		return 0;
 +#endif
  	if (iter->module_name[0]) {
