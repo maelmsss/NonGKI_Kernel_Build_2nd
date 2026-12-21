@@ -689,7 +689,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/lsm.c b/kernel/host/ls
  
 diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/mount.c
 --- a/kernel/host/mount.c	2026-12-20 16:26:31.252628864 +0000
-+++ b/kernel/host/mount.c	2026-12-21 15:05:40.803418248 +0000
++++ b/kernel/host/mount.c	2026-12-21 15:28:30.421538882 +0000
 @@ -11,6 +11,7 @@
  
  #include <asm/mman.h>
@@ -775,7 +775,17 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  }
  
  static bool yz_mount_is_appuid(uid_t uid)
-@@ -1139,6 +1168,12 @@
+@@ -866,7 +895,8 @@
+ 		ret = -EFAULT;
+ 		goto out;
+ 	}
+-	if (memcmp(live + off, patched, len) != 0) {
++	if (memcmp(live + off, patched, len) != 0 &&
++	    memcmp(live + off, saved, len) != 0) {
+ 		ret = -EBADE;
+ 		goto out;
+ 	}
+@@ -1139,6 +1169,12 @@
  #ifdef VM_SOFTDIRTY
  	allowed |= VM_SOFTDIRTY;
  #endif
@@ -788,7 +798,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  #ifdef YZ_HAS_VMA_PAD_FLAGS
  	allowed |= VM_PAD_MASK;
  #endif
-@@ -1155,8 +1190,13 @@
+@@ -1155,8 +1191,13 @@
  	if ((vma->vm_flags & (VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)) !=
  	    (VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC))
  		return false;
@@ -803,7 +813,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  	if (!yz_vma_pad_range_valid(vma, page_addr))
  		return false;
  	if (mm->def_flags & VM_LOCKED)
-@@ -1257,7 +1297,7 @@
+@@ -1257,7 +1298,7 @@
  	bool vma_intact;
  	int ret;
  
@@ -812,7 +822,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1480,7 +1520,7 @@
+@@ -1480,7 +1521,7 @@
  	u64 delta, base_off;
  	int ret;
  
@@ -821,7 +831,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1624,7 +1664,7 @@
+@@ -1624,7 +1665,7 @@
  	unsigned long flags;
  	int i;
  
@@ -830,7 +840,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1895,7 +1935,11 @@
+@@ -1895,7 +1936,11 @@
  	}
  
  	uptr = u64_to_user_ptr(tw->user_status_ptr);
@@ -842,7 +852,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  		(void)put_user(result, uptr);
  
  	yz_auth_end();
-@@ -1935,7 +1979,7 @@
+@@ -1935,7 +1980,7 @@
  		return ret;
  	}
  
