@@ -689,7 +689,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/lsm.c b/kernel/host/ls
  
 diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/mount.c
 --- a/kernel/host/mount.c	2026-12-20 16:26:31.252628864 +0000
-+++ b/kernel/host/mount.c	2026-12-20 17:24:53.095268233 +0000
++++ b/kernel/host/mount.c	2026-12-21 15:05:40.803418248 +0000
 @@ -11,6 +11,7 @@
  
  #include <asm/mman.h>
@@ -775,7 +775,35 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  }
  
  static bool yz_mount_is_appuid(uid_t uid)
-@@ -1257,7 +1286,7 @@
+@@ -1139,6 +1168,12 @@
+ #ifdef VM_SOFTDIRTY
+ 	allowed |= VM_SOFTDIRTY;
+ #endif
++#ifdef VM_DENYWRITE
++	/* Removed after 5.10. 4.14 still sets it on executable file maps,
++	 * and a rejected remap leaves the page shared-dirty with zygote.
++	 */
++	allowed |= VM_DENYWRITE;
++#endif
+ #ifdef YZ_HAS_VMA_PAD_FLAGS
+ 	allowed |= VM_PAD_MASK;
+ #endif
+@@ -1155,8 +1190,13 @@
+ 	if ((vma->vm_flags & (VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)) !=
+ 	    (VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC))
+ 		return false;
+-	if (vma->vm_flags & ~allowed)
++	if (vma->vm_flags & ~allowed) {
++		pr_info_ratelimited(
++			"yukizygisk: clean remap rejected vm_flags=%lx extra=%lx\n",
++			(unsigned long)vma->vm_flags,
++			(unsigned long)(vma->vm_flags & ~allowed));
+ 		return false;
++	}
+ 	if (!yz_vma_pad_range_valid(vma, page_addr))
+ 		return false;
+ 	if (mm->def_flags & VM_LOCKED)
+@@ -1257,7 +1297,7 @@
  	bool vma_intact;
  	int ret;
  
@@ -784,7 +812,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1480,7 +1509,7 @@
+@@ -1480,7 +1520,7 @@
  	u64 delta, base_off;
  	int ret;
  
@@ -793,7 +821,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1624,7 +1653,7 @@
+@@ -1624,7 +1664,7 @@
  	unsigned long flags;
  	int i;
  
@@ -802,7 +830,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  
  	if (!ucmd)
  		return -ENOSYS;
-@@ -1895,7 +1924,11 @@
+@@ -1895,7 +1935,11 @@
  	}
  
  	uptr = u64_to_user_ptr(tw->user_status_ptr);
@@ -814,7 +842,7 @@ diff -ruN --exclude .git --exclude '*.orig' a/kernel/host/mount.c b/kernel/host/
  		(void)put_user(result, uptr);
  
  	yz_auth_end();
-@@ -1935,7 +1968,7 @@
+@@ -1935,7 +1979,7 @@
  		return ret;
  	}
  
